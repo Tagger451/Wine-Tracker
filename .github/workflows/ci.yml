@@ -1,0 +1,38 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t wine-list .
+      - name: Start it and check it answers
+        run: |
+          mkdir -p data
+          docker run -d --name wine -p 8080:8080 -v "$PWD/data:/app/data" wine-list
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8080/api/health && break
+            sleep 1
+          done
+          curl -fsS http://localhost:8080/ | grep -q "Family wine list"
+          curl -fsS -X POST http://localhost:8080/api/sync -H 'Content-Type: application/json' \
+            -d '{"since":0,"wines":[{"id":"ci1","name":"CI test","updated_at":"2026-01-01T00:00:00.000Z"}],"ratings":[]}' \
+            | grep -q '"applied": 1'
+          ls data/wine.db data/backups/
+      - if: always()
+        run: docker logs wine || true
