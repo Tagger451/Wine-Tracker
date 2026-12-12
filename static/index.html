@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#6d1a36">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Wine list">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <title>Family wine list</title>
+</head>
+<body>
+  <header>
+    <div class="top">
+      <h1>Family wine list</h1>
+      <button id="me" class="me" title="Change who you are">👤 <span id="me-name"></span></button>
+    </div>
+    <button id="sync-pill" class="pill" title="Sync now">…</button>
+  </header>
+
+  <main>
+    <div class="actions">
+      <button id="snap" class="primary">📷 Snap a bottle</button>
+      <button id="manual" class="secondary">Type one in</button>
+      <input id="camera" type="file" accept="image/*" capture="environment" hidden>
+    </div>
+
+    <input id="search" type="search" placeholder="Search name, winery or grape" autocomplete="off">
+    <div id="filters" class="filters">
+      <button class="chip on" data-filter="all">All</button>
+      <button class="chip" data-filter="mine-love">I loved</button>
+      <button class="chip" data-filter="mine-skip">I'd skip</button>
+      <button class="chip" data-filter="unrated">Not rated by me</button>
+      <button class="chip" data-filter="family-love">Family loved</button>
+    </div>
+
+    <section id="list" aria-live="polite"></section>
+
+    <footer><a href="/api/export.csv">Download the list as CSV</a></footer>
+  </main>
+
+  <dialog id="sheet">
+    <form id="wine-form" method="dialog">
+      <h2 id="sheet-title">New bottle</h2>
+      <div id="sheet-photo" class="sheet-photo"></div>
+      <p id="label-status" class="status"></p>
+      <input type="hidden" name="id">
+      <label>Name <input name="name" autocomplete="off"></label>
+      <label>Winery <input name="winery" autocomplete="off"></label>
+      <div class="row">
+        <label>Year <input name="year" inputmode="numeric" autocomplete="off"></label>
+        <label>Type
+          <select name="type">
+            <option value=""></option>
+            <option>Red</option><option>White</option><option>Rosé</option>
+            <option>Sparkling</option><option>Dessert</option><option>Other</option>
+          </select>
+        </label>
+      </div>
+      <label>Grape <input name="grape" autocomplete="off"></label>
+      <p class="label">What did you think?</p>
+      <div class="verdicts">
+        <button type="button" class="v v-love" data-verdict="love">♥ Loved it</button>
+        <button type="button" class="v v-fine" data-verdict="fine">~ It's fine</button>
+        <button type="button" class="v v-skip" data-verdict="skip">✕ Not for me</button>
+      </div>
+      <label>Note <input name="note" placeholder="too dry, great with steak…" autocomplete="off"></label>
+      <div class="buttons">
+        <button type="button" id="delete-btn" class="danger" hidden>Remove</button>
+        <span class="grow"></span>
+        <button value="cancel" formnovalidate class="secondary">Cancel</button>
+        <button value="save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="who">
+    <form id="who-form">
+      <h2>Who's this?</h2>
+      <p>Pick your name so your ratings stay yours. You only do this once on this phone.</p>
+      <div id="people" class="people"></div>
+      <label>Or type your name <input name="name" autocomplete="given-name" maxlength="40"></label>
+      <div class="buttons"><span class="grow"></span><button class="primary">That's me</button></div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
