@@ -115,3 +115,12 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color
   font: inherit; border-radius: 999px; padding: 8px 14px; border: 1px solid var(--wine);
   background: var(--wine-soft); color: var(--ink);
 }
+.refine { display: flex; gap: 8px; margin-bottom: 10px; }
+.refine label { flex: 1; min-width: 0; font-size: .8rem; }
+.refine select { padding: 8px; font-size: .9rem; }
+.price { margin: 0 0 4px; font-size: .9rem; }
+.price a, .hint a { color: inherit; }
+.price-row { display: flex; gap: 8px; align-items: flex-end; }
+.price-row label { flex: 1; }
+.price-row button { padding: 10px 12px; white-space: nowrap; }
+.hint { margin: -4px 0 0; color: var(--muted); font-size: .85rem; min-height: 1em; }

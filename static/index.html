@@ -28,7 +28,36 @@
       <input id="camera" type="file" accept="image/*" capture="environment" hidden>
     </div>
 
-    <input id="search" type="search" placeholder="Search name, winery or grape" autocomplete="off">
+    <input id="search" type="search" placeholder="Search name, winery, grape or who added it" autocomplete="off">
+    <div class="refine">
+      <label>Type
+        <select id="f-type">
+          <option value="">Any</option>
+          <option>Red</option><option>White</option><option>Rosé</option>
+          <option>Sparkling</option><option>Dessert</option><option>Other</option>
+        </select>
+      </label>
+      <label>Price
+        <select id="f-price">
+          <option value="">Any</option>
+          <option value="u15">Under $15</option>
+          <option value="15-25">$15 to $25</option>
+          <option value="25-50">$25 to $50</option>
+          <option value="50+">$50 and up</option>
+          <option value="none">No price yet</option>
+        </select>
+      </label>
+      <label>Sort
+        <select id="f-sort">
+          <option value="newest">Newest first</option>
+          <option value="family">Family faves</option>
+          <option value="price-low">Cheapest first</option>
+          <option value="price-high">Priciest first</option>
+          <option value="name">Name A–Z</option>
+          <option value="year">Year, newest</option>
+        </select>
+      </label>
+    </div>
     <div id="filters" class="filters">
       <button class="chip on" data-filter="all">All</button>
       <button class="chip" data-filter="mine-love">I loved</button>
@@ -61,6 +90,11 @@
         </label>
       </div>
       <label>Grape <input name="grape" autocomplete="off"></label>
+      <div class="price-row">
+        <label>Price ($) <input name="price" inputmode="decimal" placeholder="18.99" autocomplete="off"></label>
+        <button type="button" id="price-btn" class="secondary" hidden>🔎 Find price</button>
+      </div>
+      <p id="price-source" class="hint"></p>
       <p class="label">What did you think?</p>
       <div class="verdicts">
         <button type="button" class="v v-love" data-verdict="love">♥ Loved it</button>
