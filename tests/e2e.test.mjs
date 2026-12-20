@@ -51,17 +51,20 @@ async function rest(method, p, body, key = SECRET, extra = {}) {
 
 async function latestCode(email, after) {
   email = email.toLowerCase(); // the app sends codes to the lower-case address
+  let last = "";
   for (let i = 0; i < 40; i++) {
-    const list = await (await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:${email}`)}`)).json();
-    const m = (list.messages || []).find((x) => new Date(x.Created).getTime() >= after - 1000);
+    const list = await (await fetch(`${MAILPIT}/api/v1/messages?limit=50`)).json();
+    const m = (list.messages || []).find((x) => new Date(x.Created).getTime() >= after - 2000 &&
+      (x.To || []).some((t) => t.Address.toLowerCase() === email));
     if (m) {
       const full = await (await fetch(`${MAILPIT}/api/v1/message/${m.ID}`)).json();
-      const code = /\b(\d{6,10})\b/.exec(full.Text || "")?.[1];
+      last = full.Text || full.HTML || "";
+      const code = /\b(\d{6,10})\b/.exec(last)?.[1];
       if (code) return code;
     }
     await new Promise((r) => setTimeout(r, 250));
   }
-  throw new Error(`no sign-in code mailed to ${email}`);
+  throw new Error(`no sign-in code mailed to ${email}; last email: ${last.slice(0, 300) || "(none)"}`);
 }
 
 // A JPEG with a fake EXIF block holding a "GPS" marker, to prove the app strips it.
