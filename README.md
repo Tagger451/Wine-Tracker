@@ -62,7 +62,7 @@ each one goes straight into the place named.
    runs again by itself whenever `supabase/` changes on `main`.
 4. In the Supabase dashboard:
    - **Edge Functions > Secrets**: add `ANTHROPIC_API_KEY`. Optional:
-     `LABEL_MODEL` and `PRICE_MODEL` (default `claude-opus-5-5`).
+     `LABEL_MODEL` and `PRICE_MODEL` (default `claude-sonnet-5-5`).
    - **Authentication > Hooks**: add a **Before User Created** hook, type
      Postgres, function `public.hook_family_only`. Then only family emails can
      even get a code. (Without it, a stranger could make an empty account, but

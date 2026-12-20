@@ -258,7 +258,7 @@ test("Add from photos: label read, cropped, priced, and the GPS data is stripped
   assert.ok(label.headers["x-api-key"] === "test-key" || label.headers.authorization === "Bearer test-key");
   assert.match(label.headers["anthropic-beta"], /server-side-fallback-2026-07-01/);
   assert.equal(label.body.fallbacks, "default");
-  assert.equal(label.body.model, "claude-opus-5-5");
+  assert.equal(label.body.model, "claude-sonnet-5-5");
   const imageSent = Buffer.from(label.body.messages[0].content[0].source.data, "base64");
   assert.ok(!imageSent.includes(MARKER), "EXIF went to Claude");
   await page.click('#sheet-scale [data-score="6"]');
