@@ -3,6 +3,6 @@
 // keeping these secret. Find them in Supabase under Project Settings > API Keys
 // (the Project URL and the publishable key, which starts sb_publishable_).
 window.WINE_CONFIG = {
-  supabaseUrl: "https://yasgheqkktevjnfoprgi.supabase.co/rest/v1/",
+  supabaseUrl: "https://yasgheqkktevjnfoprgi.supabase.co",
   supabaseKey: "sb_publishable_ZtcB8EySSfhhshqFlDplEA_z1lzU0JK",
 };
