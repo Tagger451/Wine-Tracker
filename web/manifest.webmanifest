@@ -1,9 +1,9 @@
 {
   "name": "Family wine & spirits list",
   "short_name": "Wine & spirits",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#fbf8f9",
   "theme_color": "#6d1a36",
-  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }

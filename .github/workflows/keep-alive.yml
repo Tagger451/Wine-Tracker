@@ -1,0 +1,31 @@
+# Free Supabase projects pause after a quiet week. This pings the database once
+# a day so that never happens, even when nobody opens the app for a while.
+name: Keep Supabase awake
+on:
+  schedule:
+    - cron: "17 14 * * *"   # every day, mid-morning US time
+  workflow_dispatch:
+
+permissions:
+  actions: write    # to keep this schedule switched on (below)
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ping the database
+        run: |
+          if ! url=$(python3 scripts/supabase_config.py url) || ! key=$(python3 scripts/supabase_config.py key); then
+            echo "::notice::web/config.js isn't filled in yet. Skipping."; exit 0
+          fi
+          # keep_alive() stores one timestamp; it can't read or change the list.
+          curl -fsS -X POST "$url/rest/v1/rpc/keep_alive" \
+            -H "apikey: $key" -H "Content-Type: application/json" -d '{}'
+      # GitHub switches off scheduled workflows in a repository with no commits
+      # for 60 days. Switching it on again resets that clock, with no commits.
+      - name: Keep this schedule switched on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keep-alive.yml/enable"
