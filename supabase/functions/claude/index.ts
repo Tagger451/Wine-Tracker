@@ -6,12 +6,12 @@
 //
 // Secrets (Supabase dashboard > Edge Functions > Secrets):
 //   ANTHROPIC_API_KEY   required
-//   LABEL_MODEL         optional, default claude-opus-5-5
+//   LABEL_MODEL         optional, default claude-sonnet-5-5
 //   PRICE_MODEL         optional, default LABEL_MODEL
 
 import Anthropic from "npm:@anthropic-ai/sdk@1.23.0";
 
-const LABEL_MODEL = Deno.env.get("LABEL_MODEL") || "claude-opus-5-5";
+const LABEL_MODEL = Deno.env.get("LABEL_MODEL") || "claude-sonnet-5-5";
 const PRICE_MODEL = Deno.env.get("PRICE_MODEL") || LABEL_MODEL;
 const BASELINE_STORE = "totalwine.com";
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";

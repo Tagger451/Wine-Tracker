@@ -49,10 +49,10 @@ async function rest(method, p, body, key = SECRET, extra = {}) {
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
 
-async function latestCode(email, after) {
+async function latestCode(email, after, tries = 40) {
   email = email.toLowerCase(); // the app sends codes to the lower-case address
   let last = "";
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < tries; i++) {
     const list = await (await fetch(`${MAILPIT}/api/v1/messages?limit=50`)).json();
     const m = (list.messages || []).find((x) => new Date(x.Created).getTime() >= after - 2000 &&
       (x.To || []).some((t) => t.Address.toLowerCase() === email));
@@ -142,11 +142,20 @@ before(async () => {
     { email: "mom@example.com", name: "Mom" },
   ]);
   assert.equal(fam.status, 201, JSON.stringify(fam.body));
-  // The local auth server loads the code email template on first use; send one
-  // throwaway email so the tests' emails all use it.
-  await fetch(`${API}/auth/v1/otp`, { method: "POST", headers: { apikey: PUB, "Content-Type": "application/json" },
-    body: JSON.stringify({ email: "mom@example.com", create_user: true }) });
-  await new Promise((r) => setTimeout(r, 3000));
+  // The local auth server loads the code email templates lazily, and until it
+  // has, it mails the default link email. Keep sending throwaway emails (first a
+  // sign-up, then a sign-in) until both come back with a code.
+  for (let round = 0; round < 2; round++) {
+    let ok = false;
+    for (let i = 0; i < 20 && !ok; i++) {
+      const t = Date.now();
+      await fetch(`${API}/auth/v1/otp`, { method: "POST", headers: { apikey: PUB, "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "mom@example.com", create_user: true }) });
+      ok = await latestCode("mom@example.com", t, 12).then(() => true, () => false);
+      if (!ok) await new Promise((r) => setTimeout(r, 1500));
+    }
+    assert.ok(ok, "the local auth server never mailed a sign-in code");
+  }
   browser = await chromium.launch();
 });
 after(async () => {
@@ -258,7 +267,7 @@ test("Add from photos: label read, cropped, priced, and the GPS data is stripped
   assert.ok(label.headers["x-api-key"] === "test-key" || label.headers.authorization === "Bearer test-key");
   assert.match(label.headers["anthropic-beta"], /server-side-fallback-2026-07-01/);
   assert.equal(label.body.fallbacks, "default");
-  assert.equal(label.body.model, "claude-opus-5-5");
+  assert.equal(label.body.model, "claude-sonnet-5-5");
   const imageSent = Buffer.from(label.body.messages[0].content[0].source.data, "base64");
   assert.ok(!imageSent.includes(MARKER), "EXIF went to Claude");
   await page.click('#sheet-scale [data-score="6"]');
