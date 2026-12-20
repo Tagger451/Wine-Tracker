@@ -29,7 +29,7 @@ jobs:
             curl -fsS http://localhost:8080/api/health && break
             sleep 1
           done
-          curl -fsS http://localhost:8080/ | grep -q "Family wine list"
+          curl -fsS http://localhost:8080/ | grep -q "Family wine &amp; spirits"
           curl -fsS -X POST http://localhost:8080/api/sync -H 'Content-Type: application/json' \
             -d '{"since":0,"wines":[{"id":"ci1","name":"CI test","updated_at":"2026-01-01T00:00:00.000Z"}],"ratings":[]}' \
             | grep -q '"applied": 1'

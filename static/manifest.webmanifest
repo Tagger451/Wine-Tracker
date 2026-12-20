@@ -1,6 +1,6 @@
 {
-  "name": "Family wine list",
-  "short_name": "Wine list",
+  "name": "Family wine & spirits list",
+  "short_name": "Wine & spirits",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#fbf8f9",

@@ -1,4 +1,4 @@
-// Family wine list: offline-first phone app.
+// Family wine & spirits list: offline-first phone app.
 // Everything is saved on the phone first (IndexedDB), then sent to the home
 // server by /api/sync whenever it can be reached.
 
@@ -13,7 +13,27 @@ const verdictFor = (score) => (score >= 8 ? "love" : score >= 5 ? "fine" : score
 // Ratings made before scores (or on a phone with the old app) only have a verdict.
 const scoreOf = (r) => Number(r?.score) || MID_SCORE[r?.verdict] || 0;
 const SYNC_EVERY_MS = 30000;
-const WINE_FIELDS = ["name", "winery", "year", "type", "grape"];
+// Wines and spirits share the same fields: for a spirit, "winery" is the distillery
+// and "type" is the spirit type. Age and ABV are only shown for spirits.
+const WINE_FIELDS = ["name", "winery", "year", "type", "grape", "age", "abv"];
+const TYPES = {
+  wine: ["Red", "White", "Rosé", "Sparkling", "Dessert", "Other"],
+  spirit: ["Bourbon", "Rye", "Scotch", "Irish Whiskey", "Japanese Whisky", "Other Whiskey",
+           "Tequila", "Mezcal", "Gin", "Vodka", "Rum", "Brandy", "Cognac", "Liqueur", "Other"],
+};
+const categoryOf = (w) => (w?.category === "spirit" ? "spirit" : "wine");
+// "45", "45%", "90 proof" -> "45"; anything else -> "" (same rule as the server)
+function cleanAbv(raw) {
+  let t = String(raw ?? "").toLowerCase().replace(/%|abv/g, "").trim();
+  const proof = t.includes("proof");
+  t = t.replace("proof", "").trim();
+  if (!/^\d+(\.\d+)?$/.test(t)) return "";
+  let n = Number(t);
+  if (proof) n /= 2;
+  if (!(n > 0 && n <= 100)) return "";
+  return String(Math.round(n * 10) / 10);
+}
+const abvText = (abv) => (abv ? `${abv}% · ${Math.round(Number(abv) * 20) / 10} proof` : "");
 const PRICE_BANDS = {
   "": () => true,
   "u15": (p) => p < 15,
@@ -70,6 +90,7 @@ const state = {
   online: false,
   filter: "all",
   query: "",
+  category: "",   // "" = wine and spirits
   type: "",       // "" = any type
   priceBand: "",  // a key of PRICE_BANDS
   sort: "newest",
@@ -269,8 +290,9 @@ function visibleWines() {
   const q = state.query.trim().toLowerCase();
   return Object.values(state.wines)
     .filter((w) => !w.deleted)
-    .filter((w) => !q || [w.name, w.winery, w.grape, w.type, w.year, w.added_by].join(" ").toLowerCase().includes(q))
-    .filter((w) => !state.type || (w.type || "") === state.type)
+    .filter((w) => !q || [w.name, w.winery, w.grape, w.type, w.year, w.age, w.added_by].join(" ").toLowerCase().includes(q))
+    .filter((w) => !state.category || categoryOf(w) === state.category)
+    .filter((w) => !state.type || `${categoryOf(w)}:${w.type || ""}` === state.type)
     .filter((w) => (PRICE_BANDS[state.priceBand] || PRICE_BANDS[""])(priceOf(w)))
     .filter((w) => {
       const mine = verdictFor(scoreOf(state.ratings[ratingKey(w.id, state.me)]));
@@ -373,6 +395,8 @@ function render() {
   renderPill();
   $("#me-name").textContent = state.me || "";
   document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c.dataset.filter === state.filter));
+  document.querySelectorAll("#categories .tab").forEach((c) => c.classList.toggle("on", c.dataset.category === state.category));
+  renderTypeFilter();
   $("#f-type").value = state.type;
   $("#f-price").value = state.priceBand;
   $("#f-sort").value = state.sort;
@@ -389,7 +413,9 @@ function render() {
   list.innerHTML = wines.map((w) => {
     const mine = state.ratings[ratingKey(w.id, state.me)] || {};
     const photo = w.local_photo || w.photo;
-    const details = [w.winery, w.year, w.type, w.grape].filter(Boolean).map(esc).join(" · ");
+    const spirit = categoryOf(w) === "spirit";
+    const details = (spirit ? [w.winery, w.type, w.age, abvText(w.abv)] : [w.winery, w.year, w.type, w.grape])
+      .filter(Boolean).map(esc).join(" · ");
     const price = w.price
       ? `<p class="price"><b>${esc(money(w.price))}</b>${w.price_source ? ` · ${
           w.price_url ? `<a href="${esc(w.price_url)}" target="_blank" rel="noopener noreferrer">${esc(w.price_source)}</a>` : esc(w.price_source)
@@ -397,11 +423,11 @@ function render() {
       : "";
     return `
       <article class="card" data-id="${esc(w.id)}">
-        <button class="thumb" data-action="open" aria-label="Edit ${esc(w.name)}">
-          ${photo ? `<img src="${esc(photo)}" alt="" loading="lazy">` : `<span>🍷</span>`}
+        <button class="thumb ${spirit ? "spirit-thumb" : ""}" data-action="open" aria-label="Edit ${esc(w.name)}">
+          ${photo ? `<img src="${esc(photo)}" alt="" loading="lazy">` : `<span>${spirit ? "🥃" : "🍷"}</span>`}
         </button>
         <div class="info">
-          <h3 data-action="open">${esc(w.name || "Unnamed wine")}</h3>
+          <h3 data-action="open">${esc(w.name || (spirit ? "Unnamed spirit" : "Unnamed wine"))}</h3>
           ${details ? `<p class="details">${details}</p>` : ""}
           ${price}
           ${mine.note ? `<p class="note">“${esc(mine.note)}”</p>` : ""}
@@ -412,7 +438,35 @@ function render() {
   }).join("");
 }
 
+// The Type filter lists the types of the category shown; with both shown, grouped.
+// Values are "category:type", so "Other" wine and "Other" spirit stay apart.
+function renderTypeFilter() {
+  const sel = $("#f-type");
+  const cats = state.category ? [state.category] : ["wine", "spirit"];
+  const key = cats.join();
+  if (sel.dataset.cats === key) return;
+  sel.dataset.cats = key;
+  const opts = (c) => TYPES[c].map((t) => `<option value="${esc(`${c}:${t}`)}">${esc(t)}</option>`).join("");
+  sel.innerHTML = `<option value="">Any</option>` + (cats.length === 1
+    ? opts(cats[0])
+    : `<optgroup label="Wine">${opts("wine")}</optgroup><optgroup label="Spirits">${opts("spirit")}</optgroup>`);
+  if (state.type && !state.type.startsWith(cats.length === 1 ? `${cats[0]}:` : "")) state.type = "";
+}
+
 // ------------------------------------------------------------ the wine sheet
+// Show the fields that fit a wine or a spirit, and that category's types.
+function setSheetCategory(category) {
+  const f = $("#wine-form");
+  category = category === "spirit" ? "spirit" : "wine";
+  f.dataset.category = category;
+  f.querySelector(`input[name="category"][value="${category}"]`).checked = true;
+  const keep = f.elements.type.value;
+  f.elements.type.innerHTML = `<option value=""></option>` + TYPES[category].map((t) => `<option>${esc(t)}</option>`).join("");
+  f.elements.type.value = TYPES[category].includes(keep) ? keep : "";
+  $("#maker-label").textContent = category === "spirit" ? "Distillery" : "Winery";
+  f.elements.note.placeholder = category === "spirit" ? "smoky, great neat, better with ice…" : "too dry, great with steak…";
+}
+
 function setSheetScore(score) {
   const f = $("#wine-form");
   f.dataset.score = String(score || 0);
@@ -431,7 +485,13 @@ function openSheet(wine, photoData) {
   const f = $("#wine-form");
   f.reset();
   f.elements.id.value = wine?.id || "";
-  for (const k of WINE_FIELDS) f.elements[k].value = wine?.[k] || "";
+  const category = wine ? categoryOf(wine) : state.category || "wine";
+  delete f.dataset.picked;
+  f.elements.type.innerHTML = "";
+  setSheetCategory(category);
+  for (const k of WINE_FIELDS) if (k !== "type") f.elements[k].value = wine?.[k] || "";
+  if (wine?.type && !TYPES[category].includes(wine.type)) f.elements.type.add(new Option(wine.type));
+  f.elements.type.value = wine?.type || "";
   f.elements.price.value = wine?.price || "";
   renderPriceSource();
   $("#price-btn").hidden = !state.priceLookup;
@@ -441,7 +501,7 @@ function openSheet(wine, photoData) {
   const photo = photoData || wine?.local_photo || wine?.photo;
   $("#sheet-photo").innerHTML = photo ? `<img src="${esc(photo)}" alt="">` : "";
   $("#delete-btn").hidden = !wine;
-  $("#sheet-title").textContent = wine ? "Edit bottle" : "New bottle";
+  $("#sheet-title").textContent = wine ? (category === "spirit" ? "Edit spirit" : "Edit wine") : "New bottle";
   $("#label-status").textContent = "";
   $("#sheet").showModal();
 }
@@ -459,7 +519,7 @@ function renderPriceSource() {
 async function findPrice({ quiet = false } = {}) {
   if (!state.priceLookup) return;
   const f = $("#wine-form");
-  const wine = {};
+  const wine = { category: f.dataset.category };
   for (const k of WINE_FIELDS) wine[k] = f.elements[k].value.trim();
   const el = $("#price-source");
   if (!wine.name && !wine.winery) {
@@ -507,7 +567,10 @@ async function readLabel(photoData) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "failed");
     const f = $("#wine-form");
-    for (const k of WINE_FIELDS) if (data[k] && !f.elements[k].value) f.elements[k].value = data[k];
+    // The label says whether it's a wine or a spirit, unless someone picked one by hand already.
+    if (data.category && !f.dataset.picked) setSheetCategory(data.category);
+    const fill = data.category && data.category !== f.dataset.category ? ["name"] : WINE_FIELDS;
+    for (const k of fill) if (data[k] && !f.elements[k].value) f.elements[k].value = data[k];
     status.textContent = "Filled in from the label. Check it looks right.";
     // Use just the label as the bottle's picture, so every bottle in the list looks alike.
     if (data.label_box && sheetPhoto === photoData) {
@@ -567,6 +630,18 @@ function wire() {
 
   $("#search").addEventListener("input", (e) => { state.query = e.target.value; render(); });
   $("#f-type").addEventListener("change", (e) => { state.type = e.target.value; render(); });
+  $("#categories").addEventListener("click", (e) => {
+    const tab = e.target.closest(".tab");
+    if (!tab) return;
+    state.category = tab.dataset.category;
+    db.set("category", state.category);
+    render();
+  });
+  $("#wine-form").addEventListener("change", (e) => {
+    if (e.target.name !== "category") return;
+    $("#wine-form").dataset.picked = "1";
+    setSheetCategory(e.target.value);
+  });
   $("#f-price").addEventListener("change", (e) => { state.priceBand = e.target.value; render(); });
   $("#f-sort").addEventListener("change", (e) => { state.sort = e.target.value; db.set("sort", state.sort); render(); });
   $("#price-btn").addEventListener("click", () => findPrice());
@@ -602,8 +677,14 @@ function wire() {
     e.preventDefault();
     if (e.submitter?.value === "cancel") return $("#sheet").close();
     const f = e.target;
-    const fields = {};
+    const fields = { category: f.dataset.category };
     for (const k of WINE_FIELDS) fields[k] = f.elements[k].value.trim();
+    const typedAbv = fields.abv;
+    fields.abv = cleanAbv(typedAbv);
+    if (typedAbv && !fields.abv) {
+      $("#label-status").textContent = "ABV should be a percent like 45, or proof like 90 proof.";
+      return;
+    }
     const typed = f.elements.price.value.trim().replace(/[$,]/g, "");
     const price = /^\d{1,5}(\.\d{1,2})?$/.test(typed) ? Number(typed).toFixed(2) : "";
     if (typed && !price) {
@@ -620,7 +701,7 @@ function wire() {
       Object.assign(fields, { price_source: `${state.me} paid`, price_url: "", price_checked_at: nowIso() });
     }
     if (!fields.name && !fields.winery) {
-      $("#label-status").textContent = "Give it a name (or at least the winery).";
+      $("#label-status").textContent = `Give it a name (or at least the ${fields.category === "spirit" ? "distillery" : "winery"}).`;
       return;
     }
     if (f.elements.id.value) fields.id = f.elements.id.value;
@@ -668,6 +749,7 @@ async function start() {
   state.labelReading = await db.get("labelReading", false);
   state.priceLookup = await db.get("priceLookup", false);
   state.sort = await db.get("sort", "newest");
+  state.category = await db.get("category", "");
   wire();
   render();
   if ("serviceWorker" in navigator && window.isSecureContext) {

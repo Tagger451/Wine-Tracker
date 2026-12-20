@@ -1,6 +1,6 @@
-"""Family wine list: a small self-hosted server.
+"""Family wine & spirits list: a small self-hosted server.
 
-Stores wines and per-person ratings in SQLite, serves the phone app,
+Stores bottles (wine or spirits) and per-person ratings in SQLite, serves the phone app,
 accepts offline changes through /api/sync, takes daily backups and
 exports CSV. Label reading and price lookup use Claude when
 ANTHROPIC_API_KEY is set.
@@ -55,7 +55,18 @@ def verdict_for(score):
     if 8 <= score <= 10:
         return "love"
     return ""
+# Every bottle has a category. Wines and spirits share one table: `winery` is the
+# distillery for a spirit and `type` is its spirit type (Bourbon, Gin...).
+CATEGORIES = ("wine", "spirit")
+WINE_TYPES = ["Red", "White", "Rosé", "Sparkling", "Dessert", "Other"]
+SPIRIT_TYPES = ["Bourbon", "Rye", "Scotch", "Irish Whiskey", "Japanese Whisky", "Other Whiskey",
+                "Tequila", "Mezcal", "Gin", "Vodka", "Rum", "Brandy", "Cognac", "Liqueur", "Other"]
 WINE_FIELDS = ("name", "winery", "year", "type", "grape")
+# Spirit details: age statement as printed ("12 yr", "NAS") and ABV in percent ("45", "62.3").
+SPIRIT_FIELDS = ("age", "abv")
+# Columns an older app version doesn't send: kept as they are when they're missing.
+NEWER_FIELDS = ("category",) + SPIRIT_FIELDS
+ABV_RE = re.compile(r"^\d{1,2}(\.\d)?$|^100$")
 # price is kept as text ("18.99") so a phone can never round it; source says where it came from
 PRICE_FIELDS = ("price", "price_source", "price_url", "price_checked_at")
 PRICE_RE = re.compile(r"^\d{1,5}(\.\d{1,2})?$")
@@ -74,6 +85,9 @@ CREATE TABLE IF NOT EXISTS wines (
     price_source TEXT NOT NULL DEFAULT '',
     price_url   TEXT NOT NULL DEFAULT '',
     price_checked_at TEXT NOT NULL DEFAULT '',
+    category    TEXT NOT NULL DEFAULT 'wine',
+    age         TEXT NOT NULL DEFAULT '',
+    abv         TEXT NOT NULL DEFAULT '',
     photo       TEXT NOT NULL DEFAULT '',
     added_by    TEXT NOT NULL DEFAULT '',
     created_at  TEXT NOT NULL,
@@ -115,6 +129,28 @@ def clean_price(value):
     return f"{float(text):.2f}"
 
 
+def clean_abv(value):
+    """'45', '45%', 45.0, '90 proof' -> '45'; anything else -> ''."""
+    text = clean_text(value, 20).lower().replace("%", "").replace("abv", "").strip()
+    proof = "proof" in text
+    text = text.replace("proof", "").strip()
+    try:
+        number = float(text)
+    except ValueError:
+        return ""
+    if proof:
+        number /= 2
+    if not 0 < number <= 100:
+        return ""
+    out = f"{number:.1f}".removesuffix(".0")
+    return out if ABV_RE.match(out) else ""
+
+
+def clean_category(value):
+    value = clean_text(value, 10).lower()
+    return value if value in CATEGORIES else "wine"
+
+
 def clean_url(value):
     url = clean_text(value, 500)
     return url if url.startswith("https://") or url.startswith("http://") else ""
@@ -147,6 +183,12 @@ class Store:
         """Add columns that newer versions need to a database made by an older one."""
         have = {r["name"] for r in self.db.execute("PRAGMA table_info(wines)")}
         for col in PRICE_FIELDS:
+            if col not in have:
+                self.db.execute(f"ALTER TABLE wines ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        # Spirits: every bottle from before is a wine.
+        if "category" not in have:
+            self.db.execute("ALTER TABLE wines ADD COLUMN category TEXT NOT NULL DEFAULT 'wine'")
+        for col in SPIRIT_FIELDS:
             if col not in have:
                 self.db.execute(f"ALTER TABLE wines ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         have = {r["name"] for r in self.db.execute("PRAGMA table_info(ratings)")}
@@ -202,19 +244,28 @@ class Store:
             price_source=clean_text(w.get("price_source"), 80),
             price_url=clean_url(w.get("price_url")),
             price_checked_at=clean_text(w.get("price_checked_at"), 40),
+            category=clean_category(w.get("category")),
+            age=clean_text(w.get("age"), 40),
+            abv=clean_abv(w.get("abv")),
         )
+        # A phone still on an older app doesn't know these fields: don't wipe them.
+        if existing:
+            for f in NEWER_FIELDS:
+                if f not in w:
+                    fields[f] = existing[f]
         rev = self._next_rev()
         self.db.execute(
             """INSERT INTO wines(id, name, winery, year, type, grape, price, price_source,
-                                 price_url, price_checked_at, photo, added_by,
+                                 price_url, price_checked_at, category, age, abv, photo, added_by,
                                  created_at, updated_at, deleted, rev)
                VALUES(:id, :name, :winery, :year, :type, :grape, :price, :price_source,
-                      :price_url, :price_checked_at, :photo, :added_by,
+                      :price_url, :price_checked_at, :category, :age, :abv, :photo, :added_by,
                       :created_at, :updated_at, :deleted, :rev)
                ON CONFLICT(id) DO UPDATE SET
                  name=:name, winery=:winery, year=:year, type=:type, grape=:grape,
                  price=:price, price_source=:price_source, price_url=:price_url,
-                 price_checked_at=:price_checked_at, photo=:photo, updated_at=:updated_at, deleted=:deleted, rev=:rev""",
+                 price_checked_at=:price_checked_at, category=:category, age=:age, abv=:abv,
+                 photo=:photo, updated_at=:updated_at, deleted=:deleted, rev=:rev""",
             {
                 "id": wine_id, **fields, "photo": photo,
                 "added_by": normalize_person(w.get("added_by")),
@@ -298,21 +349,24 @@ class Store:
     def export_csv(self):
         with self.lock:
             rows = self.db.execute(
-                """SELECT w.name, w.winery, w.year, w.type, w.grape, w.price, w.price_source,
+                """SELECT w.category, w.name, w.winery, w.year, w.type, w.grape, w.age, w.abv,
+                          w.price, w.price_source,
                           w.price_url, w.added_by, w.created_at,
                           r.person, r.score, r.verdict, r.note, r.updated_at
                    FROM wines w LEFT JOIN ratings r ON r.wine_id = w.id
                    WHERE w.deleted = 0 ORDER BY w.name, r.person""").fetchall()
         out = io.StringIO()
         writer = csv.writer(out)
-        writer.writerow(["wine", "winery", "year", "type", "grape", "price", "price_from",
+        writer.writerow(["category", "name", "winery_or_distillery", "year", "type", "grape",
+                         "age", "abv", "price", "price_from",
                          "price_link", "added_by", "added_at",
                          "person", "score", "verdict", "note", "rated_at"])
         labels = {"love": "Loved it", "fine": "It's fine", "skip": "Not for me"}
         for r in rows:
             r = list(r)
-            r[11] = r[11] or ""  # 0 = no score
-            r[12] = labels.get(r[12], r[12] or "")
+            r[0] = "Spirit" if r[0] == "spirit" else "Wine"
+            r[14] = r[14] or ""  # 0 = no score
+            r[15] = labels.get(r[15], r[15] or "")
             writer.writerow(["" if v is None else v for v in r])
         return out.getvalue()
 
@@ -354,11 +408,19 @@ def backup_loop(store, stop_event):
 LABEL_SCHEMA = {
     "type": "object",
     "properties": {
-        "name": {"type": "string", "description": "Wine name as printed, or empty"},
-        "winery": {"type": "string", "description": "Producer or winery, or empty"},
-        "year": {"type": "string", "description": "Vintage year, or empty (NV if non-vintage)"},
-        "type": {"type": "string", "enum": ["Red", "White", "Rosé", "Sparkling", "Dessert", "Other", ""]},
-        "grape": {"type": "string", "description": "Grape variety or blend, or empty"},
+        "category": {"type": "string", "enum": ["wine", "spirit"],
+                     "description": "spirit for whiskey, tequila, gin, rum, vodka, brandy, liqueur..."},
+        "name": {"type": "string", "description": "Name of the wine or spirit as printed, or empty"},
+        "winery": {"type": "string", "description": "Winery, or the distillery or brand for a spirit, or empty"},
+        "year": {"type": "string", "description": "Wine: vintage year, or empty (NV if non-vintage). "
+                                                  "Spirit: empty unless a vintage or bottling year is printed"},
+        "type": {"type": "string", "enum": WINE_TYPES + [""], "description": "Wine only; empty for a spirit"},
+        "spirit_type": {"type": "string", "enum": SPIRIT_TYPES + [""], "description": "Spirit only; empty for a wine"},
+        "grape": {"type": "string", "description": "Wine only: grape variety or blend, or empty"},
+        "age": {"type": "string", "description": "Spirit only: age statement as printed, like '12 Year', "
+                                                 "'4 Year', 'Reposado' is not an age; empty if none"},
+        "abv": {"type": "string", "description": "Spirit only: alcohol by volume in percent as a number, "
+                                                 "like '45' (convert proof: 90 proof = 45), or empty"},
         "label_box": {
             "type": "object",
             "description": "The front label, in pixels of this image: left, top, right, bottom. "
@@ -368,15 +430,18 @@ LABEL_SCHEMA = {
             "additionalProperties": False,
         },
     },
-    "required": ["name", "winery", "year", "type", "grape", "label_box"],
+    "required": ["category", "name", "winery", "year", "type", "spirit_type", "grape", "age", "abv",
+                 "label_box"],
     "additionalProperties": False,
 }
 
 LABEL_PROMPT = (
-    "This is a photo of a wine bottle label. Read what is printed on it and fill in the "
-    "fields. Use only what you can see or confidently infer from the label (for example, "
-    "a Chianti is Sangiovese and red). Leave a field empty rather than guess. "
-    "Also give the box around the front label (the paper label with the wine's name), in "
+    "This is a photo of a bottle label: a wine or a spirit (whiskey, tequila, gin, rum...). "
+    "First say which it is in category, then read what is printed on it and fill in the "
+    "fields for that kind of bottle. Use only what you can see or confidently infer from the "
+    "label (for example, a Chianti is Sangiovese and red; a Kentucky Straight Bourbon is a "
+    "Bourbon; a Single Malt Scotch is a Scotch). Leave a field empty rather than guess. "
+    "Also give the box around the front label (the paper label with the bottle's name), in "
     "absolute pixel coordinates of this image, so the app can crop the photo to it."
 )
 
@@ -431,20 +496,29 @@ def read_label(data_url, client=None, width=0, height=0):
     text = next((b.text for b in response.content if b.type == "text"), "")
     data = json.loads(text)
     out = {f: clean_text(data.get(f), 20 if f == "year" else 200) for f in WINE_FIELDS}
+    out["category"] = clean_category(data.get("category"))
+    if out["category"] == "spirit":
+        spirit_type = clean_text(data.get("spirit_type"), 40)
+        out["type"] = spirit_type if spirit_type in SPIRIT_TYPES else ""
+        out["grape"] = ""
+        out["age"] = clean_text(data.get("age"), 40)
+        out["abv"] = clean_abv(data.get("abv"))
+    else:
+        out["type"] = out["type"] if out["type"] in WINE_TYPES else ""
+        out["age"] = out["abv"] = ""
     out["label_box"] = clean_box(data.get("label_box"), width, height)
     return out
 
 
 # ---------------------------------------------------------------- price lookup
 
-PRICE_PROMPT = """Find the current retail price in US dollars of this wine, for one 750 ml bottle:
+PRICE_PROMPT = """Find the current retail price in US dollars of this {kind}, for one 750 ml bottle:
 
 {wine}
 
 {where}
 
-Match the producer and the wine. If the exact vintage isn't listed, a nearby vintage of the
-same wine is fine. Ignore prices for other bottle sizes, cases, or a different wine
+{match} Ignore prices for other bottle sizes, cases, gift sets, or a different bottle
 from the same producer.
 
 When you're done, reply with only one JSON object and nothing else:
@@ -455,9 +529,16 @@ or, if you couldn't find a trustworthy price:
 WHERE_BASELINE = ("Look only on Total Wine & More (totalwine.com). Use the regular "
                   "shelf price, not a mix-and-match or club price.")
 WHERE_ANYWHERE = ("It isn't sold on Total Wine. Find the price at another well-known US "
-                  "retailer (for example Wine.com, Drizly, BevMo, K&L, Costco, or a big "
-                  "grocery chain). Prefer a store's own product page over a price "
-                  "aggregator. Say which store it is in \"store\".")
+                  "retailer (for example {stores}, Costco, or a big grocery chain). Prefer a "
+                  "store's own product page over a price aggregator. Say which store it is "
+                  "in \"store\".")
+OTHER_STORES = {"wine": "Wine.com, Drizly, BevMo, K&L",
+                "spirit": "Drizly, ReserveBar, Caskers, BevMo, K&L, Seelbach's"}
+MATCH = {"wine": "Match the producer and the wine. If the exact vintage isn't listed, a "
+                 "nearby vintage of the same wine is fine.",
+         "spirit": "Match the distillery and the exact expression: the same age statement, "
+                   "proof and finish (a barrel-proof or 12-year bottling is a different "
+                   "product from the standard one)."}
 
 
 def price_lookup_enabled():
@@ -465,8 +546,12 @@ def price_lookup_enabled():
 
 
 def _describe_wine(w):
-    parts = [f"{k}: {clean_text(w.get(k))}" for k in ("name", "winery", "year", "type", "grape")
-             if clean_text(w.get(k))]
+    if clean_category(w.get("category")) == "spirit":
+        keys = {"name": "name", "winery": "distillery", "type": "spirit type", "age": "age",
+                "abv": "ABV %", "year": "year"}
+    else:
+        keys = {k: k for k in WINE_FIELDS}
+    parts = [f"{label}: {clean_text(w.get(k))}" for k, label in keys.items() if clean_text(w.get(k))]
     return "\n".join(parts)
 
 
@@ -480,11 +565,13 @@ def _last_json_object(text):
     return None
 
 
-def _search_price(client, wine_text, where, allowed_domains=None):
+def _search_price(client, wine_text, where, allowed_domains=None, category="wine"):
     tool = {"type": "web_search_20260318", "name": "web_search", "max_uses": 5}
     if allowed_domains:
         tool["allowed_domains"] = allowed_domains
-    messages = [{"role": "user", "content": PRICE_PROMPT.format(wine=wine_text, where=where)}]
+    prompt = PRICE_PROMPT.format(kind="spirit" if category == "spirit" else "wine",
+                                 wine=wine_text, where=where, match=MATCH[category])
+    messages = [{"role": "user", "content": prompt}]
     for _ in range(4):  # resume server-side search turns that pause
         response = client.beta.messages.create(
             model=PRICE_MODEL,
@@ -518,18 +605,20 @@ def look_up_price(wine, client=None):
     or None when nothing trustworthy turned up.
     """
     wine_text = _describe_wine(wine or {})
+    category = clean_category((wine or {}).get("category"))
     if not clean_text((wine or {}).get("name")) and not clean_text((wine or {}).get("winery")):
-        raise ValueError("give the wine a name or winery first")
+        raise ValueError("give the bottle a name or maker first")
     import anthropic  # imported lazily so the server runs without a key
 
     client = client or anthropic.Anthropic()
-    hit = _search_price(client, wine_text, WHERE_BASELINE, [BASELINE_STORE])
+    hit = _search_price(client, wine_text, WHERE_BASELINE, [BASELINE_STORE], category)
     if hit:
         hit["store"] = "Total Wine"
         if hit["url"] and BASELINE_STORE not in urlparse(hit["url"]).netloc:
             hit["url"] = ""
     else:
-        hit = _search_price(client, wine_text, WHERE_ANYWHERE)
+        hit = _search_price(client, wine_text, WHERE_ANYWHERE.format(stores=OTHER_STORES[category]),
+                            category=category)
         if hit and not hit["store"]:
             hit["store"] = urlparse(hit["url"]).netloc.removeprefix("www.") if hit["url"] else "Online"
     if not hit:
@@ -581,7 +670,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "price_lookup": price_lookup_enabled(),
                                     "people": self.store.people()})
         if path == "/api/export.csv":
-            name = f"wine-list-{datetime.now():%Y-%m-%d}.csv"
+            name = f"bottle-list-{datetime.now():%Y-%m-%d}.csv"
             return self._send(200, self.store.export_csv(), "text/csv; charset=utf-8",
                               {"Content-Disposition": f'attachment; filename="{name}"'})
         if path.startswith("/photos/"):

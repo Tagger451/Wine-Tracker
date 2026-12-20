@@ -319,6 +319,94 @@ class PriceStoreTests(unittest.TestCase):
         store.db.close()
 
 
+class SpiritTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        self.store = app.Store(self.d / "wine.db", self.d / "photos", self.d / "backups")
+
+    def tearDown(self):
+        self.store.db.close()
+        self.tmp.cleanup()
+
+    def bourbon(self, **kw):
+        base = {"id": "s1", "category": "spirit", "name": "Eagle Rare", "winery": "Buffalo Trace",
+                "type": "Bourbon", "age": "10 Year", "abv": "45", "updated_at": "2026-12-01T00:00:00.000Z"}
+        base.update(kw)
+        return base
+
+    def test_spirit_saved_and_exported(self):
+        w = self.store.sync(0, [self.bourbon()], [])["wines"][0]
+        self.assertEqual((w["category"], w["type"], w["age"], w["abv"]), ("spirit", "Bourbon", "10 Year", "45"))
+        csv_text = self.store.export_csv()
+        self.assertTrue(csv_text.startswith("category,name,winery_or_distillery"))
+        self.assertIn("Spirit,Eagle Rare,Buffalo Trace", csv_text)
+
+    def test_wine_is_default_category(self):
+        w = self.store.sync(0, [{"id": "w1", "name": "Rioja", "updated_at": "2026-12-01T00:00:00.000Z"}], [])
+        self.assertEqual(w["wines"][0]["category"], "wine")
+        w = self.store.sync(0, [{"id": "w2", "name": "X", "category": "beer",
+                                 "updated_at": "2026-12-01T00:00:00.000Z"}], [])
+        self.assertEqual([r["category"] for r in w["wines"]], ["wine", "wine"])
+
+    def test_old_app_edit_keeps_spirit_fields(self):
+        self.store.sync(0, [self.bourbon()], [])
+        old_app = {"id": "s1", "name": "Eagle Rare 10", "winery": "Buffalo Trace", "type": "Bourbon",
+                   "updated_at": "2026-12-02T00:00:00.000Z"}
+        w = self.store.sync(0, [old_app], [])["wines"][0]
+        self.assertEqual((w["name"], w["category"], w["age"], w["abv"]), ("Eagle Rare 10", "spirit", "10 Year", "45"))
+
+    def test_clean_abv(self):
+        for raw, want in (("45", "45"), ("45%", "45"), ("90 proof", "45"), (62.3, "62.3"),
+                          ("123.4 proof", "61.7"), ("", ""), ("abc", ""), ("150", ""), ("0", "")):
+            self.assertEqual(app.clean_abv(raw), want, raw)
+
+    def test_old_database_becomes_wines(self):
+        self.store.db.close()
+        import sqlite3
+        path = self.d / "old.db"
+        old = sqlite3.connect(path)
+        old.executescript("""CREATE TABLE wines (id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '',
+            winery TEXT NOT NULL DEFAULT '', year TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT '',
+            grape TEXT NOT NULL DEFAULT '', price TEXT NOT NULL DEFAULT '', price_source TEXT NOT NULL DEFAULT '',
+            price_url TEXT NOT NULL DEFAULT '', price_checked_at TEXT NOT NULL DEFAULT '',
+            photo TEXT NOT NULL DEFAULT '', added_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+            rev INTEGER NOT NULL);
+            INSERT INTO wines(id, name, price, created_at, updated_at, rev) VALUES('o1', 'Old', '9.99', 'x', 'x', 1);""")
+        old.commit()
+        old.close()
+        self.store = app.Store(path, self.d / "photos", self.d / "backups")
+        row = self.store.sync(0, [], [])["wines"][0]
+        self.assertEqual((row["name"], row["price"], row["category"], row["age"], row["abv"]),
+                         ("Old", "9.99", "wine", "", ""))
+
+    def test_label_reads_a_spirit(self):
+        client = FakeClient({"category": "spirit", "name": "Lagavulin 16", "winery": "Lagavulin",
+                             "year": "", "type": "Red", "spirit_type": "Scotch", "grape": "x",
+                             "age": "16 Year", "abv": "86 proof", "label_box": None})
+        out = app.read_label(TINY_JPEG, client=client)
+        self.assertEqual((out["category"], out["type"], out["grape"], out["age"], out["abv"]),
+                         ("spirit", "Scotch", "", "16 Year", "43"))
+
+    def test_label_reads_a_wine(self):
+        client = FakeClient({"category": "wine", "name": "Rioja", "type": "Red", "spirit_type": "Gin",
+                             "age": "5", "abv": "14"})
+        out = app.read_label(TINY_JPEG, client=client)
+        self.assertEqual((out["category"], out["type"], out["age"], out["abv"]), ("wine", "Red", "", ""))
+
+    def test_price_lookup_for_a_spirit(self):
+        client = SearchClient({"found": False},
+                              {"found": True, "price": "39.99", "store": "Caskers", "url": "https://caskers.com/x"})
+        out = app.look_up_price(self.bourbon(), client=client)
+        self.assertEqual((out["price"], out["price_source"]), ("39.99", "Caskers"))
+        first = client.calls[0]["messages"][0]["content"]
+        self.assertIn("this spirit", first)
+        self.assertIn("distillery: Buffalo Trace", first)
+        self.assertIn("age: 10 Year", first)
+        self.assertIn("Caskers", client.calls[1]["messages"][0]["content"])
+
+
 class HttpTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -350,7 +438,7 @@ class HttpTests(unittest.TestCase):
     def test_static_and_health(self):
         status, body, _ = self.req("/")
         self.assertEqual(status, 200)
-        self.assertIn(b"Family wine list", body)
+        self.assertIn(b"Family wine &amp; spirits", body)
         status, body, _ = self.req("/api/health")
         self.assertTrue(json.loads(body)["ok"])
 

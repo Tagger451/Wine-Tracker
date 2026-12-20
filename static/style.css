@@ -136,3 +136,15 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color
 .s.s-skip.on { background: var(--skip); border-color: var(--skip); color: #fff; }
 .s.s-fine.on { background: var(--fine); border-color: var(--fine); color: #fff; }
 .s.s-love.on { background: var(--love); border-color: var(--love); color: #fff; }
+.tabs { display: flex; gap: 0; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.tab {
+  flex: 1; font: inherit; font-size: .95rem; padding: 9px 6px; border: 0; text-align: center;
+  background: var(--card); color: var(--ink); cursor: pointer; flex-direction: row; justify-content: center;
+}
+.tab + .tab { border-left: 1px solid var(--line); }
+.tab.on, .tab:has(input:checked) { background: var(--wine); color: #fff; font-weight: 600; }
+.tab input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.kind { margin-bottom: 0; }
+#wine-form[data-category="spirit"] .for-wine, #wine-form[data-category="wine"] .for-spirit { display: none; }
+.spirit-thumb { background: #f3e7d6; }
+@media (prefers-color-scheme: dark) { .spirit-thumb { background: #3a2d1d; } }

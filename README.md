@@ -1,6 +1,6 @@
-# Family wine list
+# Family wine & spirits list
 
-Snap a photo of a wine label, say whether you liked it, and never forget again.
+Snap a photo of a wine or spirits label, say whether you liked it, and never forget again.
 The whole family shares one list, and everyone keeps their own ratings
 ("Mom: 9/10 · Loved it, Dad: 3/10 · Not for me").
 
@@ -47,6 +47,12 @@ or look at your router's list of devices.
   the price and where it came from, with a link. Total Wine prices differ a bit
   by state and store, so treat it as a ballpark. You can always type in what you
   paid instead; it's saved as "Josh paid".
+- **Wine and spirits.** Every bottle is a wine or a spirit. Spirits have a
+  distillery, a spirit type (Bourbon, Rye, Scotch, Tequila, Mezcal, Gin, Vodka,
+  Rum, Cognac...), an age statement and ABV (type `45` or `90 proof`; the card
+  shows both). Label reading works out which one it is, and price lookup matches
+  the exact expression (age, proof, finish). The **All / Wine / Spirits** tabs
+  at the top pick what the list shows. Bottles added before spirits are wines.
 - **Filter and sort.** Narrow the list by type (red, white...) and price range,
   and sort by newest, top family scores, cheapest, priciest, name or year. The
   search box also matches who added a bottle.
@@ -57,7 +63,7 @@ Everything lives in `./data` next to `docker-compose.yml`:
 
 | Path | What |
 | --- | --- |
-| `data/wine.db` | The database (`wines` and `ratings` tables) |
+| `data/wine.db` | The database (`wines` and `ratings` tables; spirits are rows in `wines` with `category` = `spirit`) |
 | `data/photos/` | Label photos |
 | `data/backups/wine-YYYY-MM-DD.db` | A copy taken every day; the last 14 are kept |
 

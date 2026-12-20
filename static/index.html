@@ -5,17 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#6d1a36">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Wine list">
+  <meta name="apple-mobile-web-app-title" content="Wine &amp; spirits">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon.svg">
   <link rel="stylesheet" href="/style.css">
-  <title>Family wine list</title>
+  <title>Family wine &amp; spirits list</title>
 </head>
 <body>
   <header>
     <div class="top">
-      <h1>Family wine list</h1>
+      <h1>Family wine &amp; spirits</h1>
       <button id="me" class="me" title="Change who you are">👤 <span id="me-name"></span></button>
     </div>
     <button id="sync-pill" class="pill" title="Sync now">…</button>
@@ -28,14 +28,15 @@
       <input id="camera" type="file" accept="image/*" capture="environment" hidden>
     </div>
 
-    <input id="search" type="search" placeholder="Search name, winery, grape or who added it" autocomplete="off">
+    <div id="categories" class="tabs" role="group" aria-label="Show">
+      <button class="tab on" data-category="">All</button>
+      <button class="tab" data-category="wine">🍷 Wine</button>
+      <button class="tab" data-category="spirit">🥃 Spirits</button>
+    </div>
+    <input id="search" type="search" placeholder="Search name, maker, grape or who added it" autocomplete="off">
     <div class="refine">
       <label>Type
-        <select id="f-type">
-          <option value="">Any</option>
-          <option>Red</option><option>White</option><option>Rosé</option>
-          <option>Sparkling</option><option>Dessert</option><option>Other</option>
-        </select>
+        <select id="f-type"><option value="">Any</option></select>
       </label>
       <label>Price
         <select id="f-price">
@@ -77,19 +78,21 @@
       <div id="sheet-photo" class="sheet-photo"></div>
       <p id="label-status" class="status"></p>
       <input type="hidden" name="id">
-      <label>Name <input name="name" autocomplete="off"></label>
-      <label>Winery <input name="winery" autocomplete="off"></label>
-      <div class="row">
-        <label>Year <input name="year" inputmode="numeric" autocomplete="off"></label>
-        <label>Type
-          <select name="type">
-            <option value=""></option>
-            <option>Red</option><option>White</option><option>Rosé</option>
-            <option>Sparkling</option><option>Dessert</option><option>Other</option>
-          </select>
-        </label>
+      <div class="tabs kind" role="radiogroup" aria-label="What is it?">
+        <label class="tab"><input type="radio" name="category" value="wine" checked> 🍷 Wine</label>
+        <label class="tab"><input type="radio" name="category" value="spirit"> 🥃 Spirit</label>
       </div>
-      <label>Grape <input name="grape" autocomplete="off"></label>
+      <label>Name <input name="name" autocomplete="off"></label>
+      <label><span id="maker-label">Winery</span> <input name="winery" autocomplete="off"></label>
+      <div class="row">
+        <label class="for-wine">Year <input name="year" inputmode="numeric" autocomplete="off"></label>
+        <label>Type <select name="type"></select></label>
+      </div>
+      <label class="for-wine">Grape <input name="grape" autocomplete="off"></label>
+      <div class="row for-spirit">
+        <label>Age <input name="age" placeholder="12 Year" autocomplete="off"></label>
+        <label>ABV % <input name="abv" inputmode="decimal" placeholder="45 or 90 proof" autocomplete="off"></label>
+      </div>
       <div class="price-row">
         <label>Price ($) <input name="price" inputmode="decimal" placeholder="18.99" autocomplete="off"></label>
         <button type="button" id="price-btn" class="secondary" hidden>🔎 Find price</button>
