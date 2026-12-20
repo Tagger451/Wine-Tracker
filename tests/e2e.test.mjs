@@ -50,6 +50,7 @@ async function rest(method, p, body, key = SECRET, extra = {}) {
 }
 
 async function latestCode(email, after) {
+  email = email.toLowerCase(); // the app sends codes to the lower-case address
   for (let i = 0; i < 40; i++) {
     const list = await (await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:${email}`)}`)).json();
     const m = (list.messages || []).find((x) => new Date(x.Created).getTime() >= after - 1000);
@@ -138,6 +139,11 @@ before(async () => {
     { email: "mom@example.com", name: "Mom" },
   ]);
   assert.equal(fam.status, 201, JSON.stringify(fam.body));
+  // The local auth server loads the code email template on first use; send one
+  // throwaway email so the tests' emails all use it.
+  await fetch(`${API}/auth/v1/otp`, { method: "POST", headers: { apikey: PUB, "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "mom@example.com", create_user: true }) });
+  await new Promise((r) => setTimeout(r, 3000));
   browser = await chromium.launch();
 });
 after(async () => {
