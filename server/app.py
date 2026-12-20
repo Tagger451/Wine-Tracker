@@ -33,11 +33,11 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "wine.db"
 PHOTO_DIR = DATA_DIR / "photos"
 BACKUP_DIR = DATA_DIR / "backups"
-BACKUP_KEEP = int(os.environ.get("BACKUP_KEEP", "14"))
+BACKUP_KEEP = int(os.environ.get("BACKUP_KEEP") or "14")
 BACKUP_EVERY_SECONDS = 24 * 60 * 60
 MAX_BODY = 15 * 1024 * 1024  # photos are resized on the phone; this is a guard
-LABEL_MODEL = os.environ.get("LABEL_MODEL", "claude-opus-5-5")
-PRICE_MODEL = os.environ.get("PRICE_MODEL", LABEL_MODEL)
+LABEL_MODEL = os.environ.get("LABEL_MODEL") or "claude-opus-5-5"
+PRICE_MODEL = os.environ.get("PRICE_MODEL") or LABEL_MODEL
 BASELINE_STORE = "totalwine.com"
 
 VERDICTS = ("love", "fine", "skip")

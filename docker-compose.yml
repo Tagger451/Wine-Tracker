@@ -4,11 +4,14 @@ services:
     container_name: wine-list
     restart: unless-stopped
     ports:
-      - "8080:8080"
-    env_file:
-      - path: .env
-        required: false
+      - "${WINE_PORT:-8080}:8080"
+    # Settings come from .env next to this file (Compose reads it by itself).
+    # Every one is optional, so this works before you create .env.
     environment:
       - TZ=${TZ:-America/New_York}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - LABEL_MODEL=${LABEL_MODEL:-claude-opus-5-5}
+      - PRICE_MODEL=${PRICE_MODEL:-}
+      - BACKUP_KEEP=${BACKUP_KEEP:-14}
     volumes:
       - ./data:/app/data
