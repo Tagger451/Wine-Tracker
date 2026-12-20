@@ -128,6 +128,118 @@ class LabelTests(unittest.TestCase):
             app.read_label("not an image", client=FakeClient({}))
 
 
+class SearchClient:
+    """Answers each price search with the next reply in `replies` (dicts become JSON)."""
+
+    def __init__(self, *replies):
+        self.calls = []
+        self.replies = list(replies)
+        outer = self
+
+        class Messages:
+            def create(self, **kw):
+                outer.calls.append(kw)
+                reply = outer.replies.pop(0)
+                if isinstance(reply, SimpleNamespace):
+                    return reply
+                text = reply if isinstance(reply, str) else json.dumps(reply)
+                return SimpleNamespace(stop_reason="end_turn",
+                                       content=[SimpleNamespace(type="text", text=text)])
+
+        self.beta = SimpleNamespace(messages=Messages())
+
+
+WINE = {"name": "Chianti Classico", "winery": "Ruffino", "year": "2021", "type": "Red"}
+
+
+class PriceTests(unittest.TestCase):
+    def test_total_wine_first(self):
+        client = SearchClient({"found": True, "price": "$18.99", "store": "Total Wine & More",
+                               "url": "https://www.totalwine.com/wine/red/p/123"})
+        out = app.look_up_price(WINE, client=client)
+        self.assertEqual(out["price"], "18.99")
+        self.assertEqual(out["price_source"], "Total Wine")
+        self.assertEqual(out["price_url"], "https://www.totalwine.com/wine/red/p/123")
+        self.assertEqual(len(client.calls), 1)
+        tool = client.calls[0]["tools"][0]
+        self.assertEqual(tool["type"], "web_search_20260318")
+        self.assertEqual(tool["allowed_domains"], ["totalwine.com"])
+        self.assertIn("Ruffino", client.calls[0]["messages"][0]["content"])
+
+    def test_falls_back_to_another_store(self):
+        client = SearchClient({"found": False},
+                              'Here it is:\n```json\n{"found": true, "price": "21.5", '
+                              '"store": "Wine.com", "url": "https://www.wine.com/product/x"}\n```')
+        out = app.look_up_price(WINE, client=client)
+        self.assertEqual(out["price"], "21.50")
+        self.assertEqual(out["price_source"], "Wine.com")
+        self.assertEqual(len(client.calls), 2)
+        self.assertNotIn("allowed_domains", client.calls[1]["tools"][0])
+
+    def test_store_name_from_url_when_missing(self):
+        client = SearchClient({"found": False},
+                              {"found": True, "price": "30", "url": "https://www.klwines.com/p/1"})
+        self.assertEqual(app.look_up_price(WINE, client=client)["price_source"], "klwines.com")
+
+    def test_nothing_found(self):
+        client = SearchClient({"found": False}, {"found": True, "price": "about twenty"})
+        self.assertIsNone(app.look_up_price(WINE, client=client))
+
+    def test_resumes_paused_search(self):
+        paused = SimpleNamespace(stop_reason="pause_turn", content=[])
+        client = SearchClient(paused, {"found": True, "price": "12.99",
+                                       "url": "https://www.totalwine.com/p/9"})
+        self.assertEqual(app.look_up_price(WINE, client=client)["price"], "12.99")
+        self.assertEqual(len(client.calls[1]["messages"]), 2)
+
+    def test_needs_a_name(self):
+        with self.assertRaises(ValueError):
+            app.look_up_price({"year": "2020"}, client=SearchClient())
+
+    def test_clean_price(self):
+        self.assertEqual(app.clean_price("$1,299.5"), "1299.50")
+        self.assertEqual(app.clean_price(9), "9.00")
+        self.assertEqual(app.clean_price("free"), "")
+        self.assertEqual(app.clean_price("-3"), "")
+
+
+class PriceStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_price_synced_and_exported(self):
+        store = app.Store(self.d / "wine.db", self.d / "photos", self.d / "backups")
+        out = store.sync(0, [{"id": "p1", "name": "Rioja", "price": "14.99", "price_source": "Total Wine",
+                              "price_url": "javascript:alert(1)", "updated_at": "2026-12-01T00:00:00.000Z"}], [])
+        w = out["wines"][0]
+        self.assertEqual((w["price"], w["price_source"], w["price_url"]), ("14.99", "Total Wine", ""))
+        csv_text = store.export_csv()
+        self.assertIn("price", csv_text.splitlines()[0])
+        self.assertIn("14.99,Total Wine", csv_text)
+        store.db.close()
+
+    def test_old_database_gets_price_columns(self):
+        import sqlite3
+        path = self.d / "wine.db"
+        old = sqlite3.connect(path)
+        old.executescript("""CREATE TABLE wines (id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '',
+            winery TEXT NOT NULL DEFAULT '', year TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT '',
+            grape TEXT NOT NULL DEFAULT '', photo TEXT NOT NULL DEFAULT '', added_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+            rev INTEGER NOT NULL);
+            INSERT INTO wines(id, name, created_at, updated_at, rev) VALUES('o1', 'Old one', 'x', 'x', 1);""")
+        old.commit()
+        old.close()
+        store = app.Store(path, self.d / "photos", self.d / "backups")
+        row = store.sync(0, [], [])["wines"][0]
+        self.assertEqual((row["name"], row["price"]), ("Old one", ""))
+        store.db.close()
+
+
 class HttpTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -192,6 +304,9 @@ class HttpTests(unittest.TestCase):
         status, body, _ = self.req("/api/config")
         self.assertFalse(json.loads(body)["label_reading"])
         status, _, _ = self.req("/api/label", {"image": TINY_JPEG})
+        self.assertEqual(status, 503)
+        self.assertFalse(json.loads(self.req("/api/config")[1])["price_lookup"])
+        status, _, _ = self.req("/api/price", WINE)
         self.assertEqual(status, 503)
 
 

@@ -37,6 +37,15 @@ or look at your router's list of devices.
   sends the label photo to Claude and fills in name, winery, year, type and
   grape. Without a key you type them in. Label reading needs the server, so in
   the store it only works if you've set up remote access (below).
+- **Prices.** Each bottle has a price. With the same API key, tapping
+  **Find price** (or snapping a label) has Claude search the web: Total Wine
+  first, and if it isn't sold there, another well-known US store. The card shows
+  the price and where it came from, with a link. Total Wine prices differ a bit
+  by state and store, so treat it as a ballpark. You can always type in what you
+  paid instead; it's saved as "Josh paid".
+- **Filter and sort.** Narrow the list by type (red, white...) and price range,
+  and sort by newest, family favorites, cheapest, priciest, name or year. The
+  search box also matches who added a bottle.
 
 ## Your data
 
@@ -100,8 +109,9 @@ docker compose up -d --build
 
 | Name | Default | What |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | (empty) | Turns on label reading |
+| `ANTHROPIC_API_KEY` | (empty) | Turns on label reading and price lookup |
 | `LABEL_MODEL` | `claude-opus-5-5` | Claude model used to read labels |
+| `PRICE_MODEL` | same as `LABEL_MODEL` | Claude model used to look up prices (with web search) |
 | `TZ` | `America/New_York` | Names daily backups by your local date |
 | `BACKUP_KEEP` | `14` | How many daily backups to keep |
 

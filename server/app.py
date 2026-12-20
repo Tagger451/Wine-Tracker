@@ -2,10 +2,11 @@
 
 Stores wines and per-person ratings in SQLite, serves the phone app,
 accepts offline changes through /api/sync, takes daily backups and
-exports CSV. Label reading uses Claude when ANTHROPIC_API_KEY is set.
+exports CSV. Label reading and price lookup use Claude when
+ANTHROPIC_API_KEY is set.
 
 Only dependency outside the standard library: the `anthropic` SDK,
-and only for label reading.
+and only for label reading and price lookup.
 """
 
 import base64
@@ -36,9 +37,14 @@ BACKUP_KEEP = int(os.environ.get("BACKUP_KEEP", "14"))
 BACKUP_EVERY_SECONDS = 24 * 60 * 60
 MAX_BODY = 15 * 1024 * 1024  # photos are resized on the phone; this is a guard
 LABEL_MODEL = os.environ.get("LABEL_MODEL", "claude-opus-5-5")
+PRICE_MODEL = os.environ.get("PRICE_MODEL", LABEL_MODEL)
+BASELINE_STORE = "totalwine.com"
 
 VERDICTS = ("love", "fine", "skip")
 WINE_FIELDS = ("name", "winery", "year", "type", "grape")
+# price is kept as text ("18.99") so a phone can never round it; source says where it came from
+PRICE_FIELDS = ("price", "price_source", "price_url", "price_checked_at")
+PRICE_RE = re.compile(r"^\d{1,5}(\.\d{1,2})?$")
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 PHOTO_RE = re.compile(r"^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$")
 
@@ -50,6 +56,10 @@ CREATE TABLE IF NOT EXISTS wines (
     year        TEXT NOT NULL DEFAULT '',
     type        TEXT NOT NULL DEFAULT '',
     grape       TEXT NOT NULL DEFAULT '',
+    price       TEXT NOT NULL DEFAULT '',
+    price_source TEXT NOT NULL DEFAULT '',
+    price_url   TEXT NOT NULL DEFAULT '',
+    price_checked_at TEXT NOT NULL DEFAULT '',
     photo       TEXT NOT NULL DEFAULT '',
     added_by    TEXT NOT NULL DEFAULT '',
     created_at  TEXT NOT NULL,
@@ -82,6 +92,19 @@ def clean_text(value, limit=200):
     return str(value).strip()[:limit]
 
 
+def clean_price(value):
+    """'$18.99', '18.9', 18.99 -> '18.99'; anything else -> ''."""
+    text = clean_text(value, 20).replace("$", "").replace(",", "").strip()
+    if not PRICE_RE.match(text):
+        return ""
+    return f"{float(text):.2f}"
+
+
+def clean_url(value):
+    url = clean_text(value, 500)
+    return url if url.startswith("https://") or url.startswith("http://") else ""
+
+
 def normalize_person(name):
     """Same name always means the same person: trim, collapse spaces, title-case."""
     name = re.sub(r"\s+", " ", clean_text(name, 40))
@@ -102,7 +125,15 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        self._migrate()
         self.db.commit()
+
+    def _migrate(self):
+        """Add columns that newer versions need to a database made by an older one."""
+        have = {r["name"] for r in self.db.execute("PRAGMA table_info(wines)")}
+        for col in PRICE_FIELDS:
+            if col not in have:
+                self.db.execute(f"ALTER TABLE wines ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
 
     # -- revisions: a server-side counter, so phone clocks never matter for "what changed"
     def _next_rev(self):
@@ -141,15 +172,24 @@ class Store:
         if w.get("photo_data"):
             photo = self._save_photo(wine_id, w["photo_data"]) or photo
         fields = {f: clean_text(w.get(f), 20 if f == "year" else 200) for f in WINE_FIELDS}
+        fields.update(
+            price=clean_price(w.get("price")),
+            price_source=clean_text(w.get("price_source"), 80),
+            price_url=clean_url(w.get("price_url")),
+            price_checked_at=clean_text(w.get("price_checked_at"), 40),
+        )
         rev = self._next_rev()
         self.db.execute(
-            """INSERT INTO wines(id, name, winery, year, type, grape, photo, added_by,
+            """INSERT INTO wines(id, name, winery, year, type, grape, price, price_source,
+                                 price_url, price_checked_at, photo, added_by,
                                  created_at, updated_at, deleted, rev)
-               VALUES(:id, :name, :winery, :year, :type, :grape, :photo, :added_by,
+               VALUES(:id, :name, :winery, :year, :type, :grape, :price, :price_source,
+                      :price_url, :price_checked_at, :photo, :added_by,
                       :created_at, :updated_at, :deleted, :rev)
                ON CONFLICT(id) DO UPDATE SET
                  name=:name, winery=:winery, year=:year, type=:type, grape=:grape,
-                 photo=:photo, updated_at=:updated_at, deleted=:deleted, rev=:rev""",
+                 price=:price, price_source=:price_source, price_url=:price_url,
+                 price_checked_at=:price_checked_at, photo=:photo, updated_at=:updated_at, deleted=:deleted, rev=:rev""",
             {
                 "id": wine_id, **fields, "photo": photo,
                 "added_by": normalize_person(w.get("added_by")),
@@ -222,18 +262,20 @@ class Store:
     def export_csv(self):
         with self.lock:
             rows = self.db.execute(
-                """SELECT w.name, w.winery, w.year, w.type, w.grape, w.added_by, w.created_at,
+                """SELECT w.name, w.winery, w.year, w.type, w.grape, w.price, w.price_source,
+                          w.price_url, w.added_by, w.created_at,
                           r.person, r.verdict, r.note, r.updated_at
                    FROM wines w LEFT JOIN ratings r ON r.wine_id = w.id
                    WHERE w.deleted = 0 ORDER BY w.name, r.person""").fetchall()
         out = io.StringIO()
         writer = csv.writer(out)
-        writer.writerow(["wine", "winery", "year", "type", "grape", "added_by", "added_at",
+        writer.writerow(["wine", "winery", "year", "type", "grape", "price", "price_from",
+                         "price_link", "added_by", "added_at",
                          "person", "verdict", "note", "rated_at"])
         labels = {"love": "Loved it", "fine": "It's fine", "skip": "Not for me"}
         for r in rows:
             r = list(r)
-            r[8] = labels.get(r[8], r[8] or "")
+            r[11] = labels.get(r[11], r[11] or "")
             writer.writerow(["" if v is None else v for v in r])
         return out.getvalue()
 
@@ -326,6 +368,109 @@ def read_label(data_url, client=None):
     return {f: clean_text(data.get(f), 20 if f == "year" else 200) for f in WINE_FIELDS}
 
 
+# ---------------------------------------------------------------- price lookup
+
+PRICE_PROMPT = """Find the current retail price in US dollars of this wine, for one 750 ml bottle:
+
+{wine}
+
+{where}
+
+Match the producer and the wine. If the exact vintage isn't listed, a nearby vintage of the
+same wine is fine. Ignore prices for other bottle sizes, cases, or a different wine
+from the same producer.
+
+When you're done, reply with only one JSON object and nothing else:
+{{"found": true, "price": "18.99", "store": "Total Wine", "url": "https://...", "vintage": "2021"}}
+or, if you couldn't find a trustworthy price:
+{{"found": false}}"""
+
+WHERE_BASELINE = ("Look only on Total Wine & More (totalwine.com). Use the regular "
+                  "shelf price, not a mix-and-match or club price.")
+WHERE_ANYWHERE = ("It isn't sold on Total Wine. Find the price at another well-known US "
+                  "retailer (for example Wine.com, Drizly, BevMo, K&L, Costco, or a big "
+                  "grocery chain). Prefer a store's own product page over a price "
+                  "aggregator. Say which store it is in \"store\".")
+
+
+def price_lookup_enabled():
+    return label_reading_enabled()
+
+
+def _describe_wine(w):
+    parts = [f"{k}: {clean_text(w.get(k))}" for k in ("name", "winery", "year", "type", "grape")
+             if clean_text(w.get(k))]
+    return "\n".join(parts)
+
+
+def _last_json_object(text):
+    """The reply should be pure JSON, but tolerate prose or a code fence around it."""
+    for m in reversed(list(re.finditer(r"\{[^{}]*\}", text or ""))):
+        try:
+            return json.loads(m.group(0))
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
+def _search_price(client, wine_text, where, allowed_domains=None):
+    tool = {"type": "web_search_20260318", "name": "web_search", "max_uses": 5}
+    if allowed_domains:
+        tool["allowed_domains"] = allowed_domains
+    messages = [{"role": "user", "content": PRICE_PROMPT.format(wine=wine_text, where=where)}]
+    for _ in range(4):  # resume server-side search turns that pause
+        response = client.beta.messages.create(
+            model=PRICE_MODEL,
+            max_tokens=8000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            output_config={"effort": "low"},
+            tools=[tool],
+            messages=messages,
+        )
+        if response.stop_reason != "pause_turn":
+            break
+        messages = messages + [{"role": "assistant", "content": response.content}]
+    if response.stop_reason == "refusal":
+        return None
+    text = "".join(b.text for b in response.content if getattr(b, "type", "") == "text")
+    data = _last_json_object(text)
+    if not data or not data.get("found"):
+        return None
+    price = clean_price(data.get("price"))
+    if not price:
+        return None
+    return {"price": price, "store": clean_text(data.get("store"), 80),
+            "url": clean_url(data.get("url")), "vintage": clean_text(data.get("vintage"), 20)}
+
+
+def look_up_price(wine, client=None):
+    """Total Wine first; if it isn't there, the best price Claude can find elsewhere.
+
+    Returns {"price", "price_source", "price_url", "price_checked_at", "vintage"}
+    or None when nothing trustworthy turned up.
+    """
+    wine_text = _describe_wine(wine or {})
+    if not clean_text((wine or {}).get("name")) and not clean_text((wine or {}).get("winery")):
+        raise ValueError("give the wine a name or winery first")
+    import anthropic  # imported lazily so the server runs without a key
+
+    client = client or anthropic.Anthropic()
+    hit = _search_price(client, wine_text, WHERE_BASELINE, [BASELINE_STORE])
+    if hit:
+        hit["store"] = "Total Wine"
+        if hit["url"] and BASELINE_STORE not in urlparse(hit["url"]).netloc:
+            hit["url"] = ""
+    else:
+        hit = _search_price(client, wine_text, WHERE_ANYWHERE)
+        if hit and not hit["store"]:
+            hit["store"] = urlparse(hit["url"]).netloc.removeprefix("www.") if hit["url"] else "Online"
+    if not hit:
+        return None
+    return {"price": hit["price"], "price_source": hit["store"], "price_url": hit["url"],
+            "price_checked_at": now_iso(), "vintage": hit["vintage"]}
+
+
 # ---------------------------------------------------------------- HTTP
 
 class Handler(BaseHTTPRequestHandler):
@@ -366,6 +511,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "last_backup": self.store.last_backup()})
         if path == "/api/config":
             return self._send(200, {"label_reading": label_reading_enabled(),
+                                    "price_lookup": price_lookup_enabled(),
                                     "people": self.store.people()})
         if path == "/api/export.csv":
             name = f"wine-list-{datetime.now():%Y-%m-%d}.csv"
@@ -413,6 +559,17 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # network, auth, refusal: the user can still type it in
                 log.warning("label reading failed: %s", e)
                 return self._send(502, {"error": "couldn't read the label, please type it in"})
+        if path == "/api/price":
+            if not price_lookup_enabled():
+                return self._send(503, {"error": "price lookup is off (no ANTHROPIC_API_KEY)"})
+            try:
+                found = look_up_price(body)
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:  # network, auth: the user can still type a price in
+                log.warning("price lookup failed: %s", e)
+                return self._send(502, {"error": "couldn't look up a price right now"})
+            return self._send(200, found or {"price": ""})
         return self._send(404, {"error": "not found"})
 
 

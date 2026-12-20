@@ -8,6 +8,15 @@ const VERDICTS = {
   skip: { label: "Not for me", icon: "✕" },
 };
 const SYNC_EVERY_MS = 30000;
+const WINE_FIELDS = ["name", "winery", "year", "type", "grape"];
+const PRICE_BANDS = {
+  "": () => true,
+  "u15": (p) => p < 15,
+  "15-25": (p) => p >= 15 && p < 25,
+  "25-50": (p) => p >= 25 && p < 50,
+  "50+": (p) => p >= 50,
+  "none": (p) => Number.isNaN(p),
+};
 
 // ------------------------------------------------------------ storage
 const db = {
@@ -50,11 +59,15 @@ const state = {
   rev: 0,
   people: [],
   labelReading: false,
+  priceLookup: false,
   lastSync: null,
   syncing: false,
   online: false,
   filter: "all",
   query: "",
+  type: "",       // "" = any type
+  priceBand: "",  // a key of PRICE_BANDS
+  sort: "newest",
 };
 
 async function load() {
@@ -194,10 +207,12 @@ async function refreshConfig() {
     if (!res.ok) return;
     const cfg = await res.json();
     state.labelReading = !!cfg.label_reading;
+    state.priceLookup = !!cfg.price_lookup;
     const names = new Set([...state.people, ...cfg.people]);
     state.people = [...names].filter(Boolean).sort();
     await db.set("people", state.people);
     await db.set("labelReading", state.labelReading);
+    await db.set("priceLookup", state.priceLookup);
   } catch (_) { /* offline */ }
 }
 
@@ -210,11 +225,37 @@ function ratingsFor(wineId) {
   return Object.values(state.ratings).filter((r) => r.wine_id === wineId && r.verdict);
 }
 
+const priceOf = (w) => (w.price ? parseFloat(w.price) : NaN);
+const money = (p) => `$${Number(p).toFixed(2)}`;
+
+// How the family feels about a bottle, for sorting: loved by more people first, skipped last.
+function familyScore(wineId) {
+  const points = { love: 2, fine: 1, skip: -2 };
+  return ratingsFor(wineId).reduce((sum, r) => sum + (points[r.verdict] || 0), 0);
+}
+
+const SORTS = {
+  newest: (a, b) => (b.created_at || "").localeCompare(a.created_at || ""),
+  "price-low": (a, b) => byPrice(a, b, 1),
+  "price-high": (a, b) => byPrice(a, b, -1),
+  name: (a, b) => (a.name || a.winery || "").localeCompare(b.name || b.winery || ""),
+  year: (a, b) => (b.year || "").localeCompare(a.year || ""),
+  family: (a, b) => familyScore(b.id) - familyScore(a.id) || SORTS.newest(a, b),
+};
+// Bottles without a price always go last, whichever way prices are sorted.
+function byPrice(a, b, dir) {
+  const pa = priceOf(a), pb = priceOf(b);
+  if (Number.isNaN(pa) || Number.isNaN(pb)) return Number.isNaN(pa) - Number.isNaN(pb);
+  return (pa - pb) * dir;
+}
+
 function visibleWines() {
   const q = state.query.trim().toLowerCase();
   return Object.values(state.wines)
     .filter((w) => !w.deleted)
-    .filter((w) => !q || [w.name, w.winery, w.grape, w.type, w.year].join(" ").toLowerCase().includes(q))
+    .filter((w) => !q || [w.name, w.winery, w.grape, w.type, w.year, w.added_by].join(" ").toLowerCase().includes(q))
+    .filter((w) => !state.type || (w.type || "") === state.type)
+    .filter((w) => (PRICE_BANDS[state.priceBand] || PRICE_BANDS[""])(priceOf(w)))
     .filter((w) => {
       const mine = state.ratings[ratingKey(w.id, state.me)]?.verdict;
       const all = ratingsFor(w.id);
@@ -226,7 +267,7 @@ function visibleWines() {
         default: return true;
       }
     })
-    .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+    .sort(SORTS[state.sort] || SORTS.newest);
 }
 
 function timeAgo(iso) {
@@ -290,6 +331,9 @@ function render() {
   renderPill();
   $("#me-name").textContent = state.me || "";
   document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c.dataset.filter === state.filter));
+  $("#f-type").value = state.type;
+  $("#f-price").value = state.priceBand;
+  $("#f-sort").value = state.sort;
   const list = $("#list");
   const wines = visibleWines();
   if (!Object.values(state.wines).some((w) => !w.deleted)) {
@@ -304,6 +348,11 @@ function render() {
     const mine = state.ratings[ratingKey(w.id, state.me)] || {};
     const photo = w.local_photo || w.photo;
     const details = [w.winery, w.year, w.type, w.grape].filter(Boolean).map(esc).join(" · ");
+    const price = w.price
+      ? `<p class="price"><b>${esc(money(w.price))}</b>${w.price_source ? ` · ${
+          w.price_url ? `<a href="${esc(w.price_url)}" target="_blank" rel="noopener noreferrer">${esc(w.price_source)}</a>` : esc(w.price_source)
+        }` : ""}</p>`
+      : "";
     return `
       <article class="card" data-id="${esc(w.id)}">
         <button class="thumb" data-action="open" aria-label="Edit ${esc(w.name)}">
@@ -312,6 +361,7 @@ function render() {
         <div class="info">
           <h3 data-action="open">${esc(w.name || "Unnamed wine")}</h3>
           ${details ? `<p class="details">${details}</p>` : ""}
+          ${price}
           ${mine.note ? `<p class="note">“${esc(mine.note)}”</p>` : ""}
           <p class="family">${familyLine(w.id)}</p>
           <div class="verdicts">
@@ -326,13 +376,20 @@ function render() {
 
 // ------------------------------------------------------------ the wine sheet
 let sheetPhoto = null;
+let sheetPrice = null; // {price_source, price_url, price_checked_at} from the last lookup in this sheet
 
 function openSheet(wine, photoData) {
   sheetPhoto = photoData || null;
+  sheetPrice = wine?.price
+    ? { price: wine.price, price_source: wine.price_source || "", price_url: wine.price_url || "", price_checked_at: wine.price_checked_at || "" }
+    : null;
   const f = $("#wine-form");
   f.reset();
   f.elements.id.value = wine?.id || "";
-  for (const k of ["name", "winery", "year", "type", "grape"]) f.elements[k].value = wine?.[k] || "";
+  for (const k of WINE_FIELDS) f.elements[k].value = wine?.[k] || "";
+  f.elements.price.value = wine?.price || "";
+  renderPriceSource();
+  $("#price-btn").hidden = !state.priceLookup;
   const mine = wine ? state.ratings[ratingKey(wine.id, state.me)] || {} : {};
   f.elements.note.value = mine.note || "";
   f.dataset.verdict = mine.verdict || "";
@@ -343,6 +400,53 @@ function openSheet(wine, photoData) {
   $("#sheet-title").textContent = wine ? "Edit bottle" : "New bottle";
   $("#label-status").textContent = "";
   $("#sheet").showModal();
+}
+
+function renderPriceSource() {
+  const el = $("#price-source");
+  const p = sheetPrice;
+  if (!p || !p.price_source) { el.textContent = ""; return; }
+  const when = p.price_checked_at ? ` · checked ${new Date(p.price_checked_at).toLocaleDateString()}` : "";
+  el.innerHTML = p.price_url
+    ? `From <a href="${esc(p.price_url)}" target="_blank" rel="noopener noreferrer">${esc(p.price_source)}</a>${esc(when)}`
+    : `From ${esc(p.price_source)}${esc(when)}`;
+}
+
+async function findPrice({ quiet = false } = {}) {
+  if (!state.priceLookup) return;
+  const f = $("#wine-form");
+  const wine = {};
+  for (const k of WINE_FIELDS) wine[k] = f.elements[k].value.trim();
+  const el = $("#price-source");
+  if (!wine.name && !wine.winery) {
+    if (!quiet) el.textContent = "Fill in the name first.";
+    return;
+  }
+  const btn = $("#price-btn");
+  btn.disabled = true;
+  el.textContent = "Checking Total Wine…";
+  try {
+    const res = await fetch("/api/price", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(wine),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "failed");
+    if (!data.price) {
+      el.textContent = "Couldn't find a price online. You can type what you paid.";
+      return;
+    }
+    f.elements.price.value = data.price;
+    sheetPrice = data;
+    renderPriceSource();
+  } catch (e) {
+    el.textContent = !state.online
+      ? "Can't look up prices away from home. Type what you paid."
+      : "Couldn't look up a price. Type what you paid.";
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function readLabel(photoData) {
@@ -358,8 +462,9 @@ async function readLabel(photoData) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "failed");
     const f = $("#wine-form");
-    for (const k of ["name", "winery", "year", "type", "grape"]) if (data[k] && !f.elements[k].value) f.elements[k].value = data[k];
+    for (const k of WINE_FIELDS) if (data[k] && !f.elements[k].value) f.elements[k].value = data[k];
     status.textContent = "Filled in from the label. Check it looks right.";
+    if (!f.elements.price.value) findPrice({ quiet: true });
   } catch (e) {
     status.textContent = navigator.onLine === false || !state.online
       ? "Can't read the label away from home. Type the name in."
@@ -406,6 +511,10 @@ function wire() {
   $("#manual").addEventListener("click", () => openSheet(null, null));
 
   $("#search").addEventListener("input", (e) => { state.query = e.target.value; render(); });
+  $("#f-type").addEventListener("change", (e) => { state.type = e.target.value; render(); });
+  $("#f-price").addEventListener("change", (e) => { state.priceBand = e.target.value; render(); });
+  $("#f-sort").addEventListener("change", (e) => { state.sort = e.target.value; db.set("sort", state.sort); render(); });
+  $("#price-btn").addEventListener("click", () => findPrice());
   $("#filters").addEventListener("click", (e) => {
     const chip = e.target.closest(".chip");
     if (!chip) return;
@@ -439,7 +548,22 @@ function wire() {
     if (e.submitter?.value === "cancel") return $("#sheet").close();
     const f = e.target;
     const fields = {};
-    for (const k of ["name", "winery", "year", "type", "grape"]) fields[k] = f.elements[k].value.trim();
+    for (const k of WINE_FIELDS) fields[k] = f.elements[k].value.trim();
+    const typed = f.elements.price.value.trim().replace(/[$,]/g, "");
+    const price = /^\d{1,5}(\.\d{1,2})?$/.test(typed) ? Number(typed).toFixed(2) : "";
+    if (typed && !price) {
+      $("#label-status").textContent = "Price should be a number, like 18.99.";
+      return;
+    }
+    fields.price = price;
+    if (!price) {
+      Object.assign(fields, { price_source: "", price_url: "", price_checked_at: "" });
+    } else if (sheetPrice && sheetPrice.price === price) {
+      Object.assign(fields, { price_source: sheetPrice.price_source, price_url: sheetPrice.price_url, price_checked_at: sheetPrice.price_checked_at });
+    } else {
+      // Typed in by hand: it's what this person paid.
+      Object.assign(fields, { price_source: `${state.me} paid`, price_url: "", price_checked_at: nowIso() });
+    }
     if (!fields.name && !fields.winery) {
       $("#label-status").textContent = "Give it a name (or at least the winery).";
       return;
@@ -486,6 +610,8 @@ function wire() {
 async function start() {
   await load();
   state.labelReading = await db.get("labelReading", false);
+  state.priceLookup = await db.get("priceLookup", false);
+  state.sort = await db.get("sort", "newest");
   wire();
   render();
   if ("serviceWorker" in navigator && window.isSecureContext) {
