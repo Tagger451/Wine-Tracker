@@ -116,6 +116,7 @@ docker compose up -d --build
 | `ANTHROPIC_API_KEY` | (empty) | Turns on label reading and price lookup |
 | `LABEL_MODEL` | `claude-opus-5-5` | Claude model used to read labels |
 | `PRICE_MODEL` | same as `LABEL_MODEL` | Claude model used to look up prices (with web search) |
+| `WINE_PORT` | `8080` | Port on this machine the app is served on |
 | `TZ` | `America/New_York` | Names daily backups by your local date |
 | `BACKUP_KEEP` | `14` | How many daily backups to keep |
 
