@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#6d1a36">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Wine &amp; spirits">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <title>Family wine &amp; spirits list</title>
+</head>
+<body>
+  <header>
+    <div class="top">
+      <h1>Family wine &amp; spirits</h1>
+      <button id="me" class="me" title="Your account" hidden>👤 <span id="me-name"></span></button>
+    </div>
+    <button id="sync-pill" class="pill" title="Refresh the list" hidden>…</button>
+  </header>
+
+  <div id="banner" class="banner" role="alert" hidden>
+    <span id="banner-text"></span>
+    <button id="banner-close" type="button" aria-label="Dismiss">✕</button>
+  </div>
+
+  <!-- Sign in with a code sent by email. Only emails on the family list get one. -->
+  <section id="signin" class="signin" hidden>
+    <form id="email-form">
+      <h2>Sign in</h2>
+      <p>Type your email and we'll send you a code. Only family emails work.</p>
+      <label>Email <input name="email" type="email" autocomplete="email" inputmode="email" required></label>
+      <button class="primary">Send me a code</button>
+    </form>
+    <form id="code-form" hidden>
+      <h2>Check your email</h2>
+      <p>We sent a code to <b id="code-email"></b>. Type it here.</p>
+      <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required></label>
+      <button class="primary">Sign in</button>
+      <button type="button" id="code-back" class="secondary">Use a different email</button>
+    </form>
+    <p id="signin-status" class="status"></p>
+  </section>
+
+  <section id="not-family" class="signin" hidden>
+    <h2>Not on the family list</h2>
+    <p><b id="nf-email"></b> isn't on the family list yet. Ask whoever runs the list to add it, then sign in again.</p>
+    <button type="button" id="nf-signout" class="secondary">Sign out</button>
+  </section>
+
+  <section id="setup" class="signin" hidden>
+    <h2>Almost there</h2>
+    <p>The app doesn't know its Supabase project yet. Fill in <code>web/config.js</code> in the repository (see the README).</p>
+  </section>
+
+  <main id="app" hidden>
+    <div class="actions">
+      <button id="snap" class="primary">📷 Snap a bottle</button>
+      <button id="manual" class="secondary">Type one in</button>
+      <input id="camera" type="file" accept="image/*" capture="environment" hidden>
+      <input id="library" type="file" accept="image/*" multiple hidden>
+    </div>
+    <button id="from-photos" class="link">🖼️ Add from photos you already took</button>
+
+    <div id="categories" class="tabs" role="group" aria-label="Show">
+      <button class="tab on" data-category="">All</button>
+      <button class="tab" data-category="wine">🍷 Wine</button>
+      <button class="tab" data-category="spirit">🥃 Spirits</button>
+    </div>
+    <input id="search" type="search" placeholder="Search name, maker, grape or who added it" autocomplete="off">
+    <div class="refine">
+      <label>Type
+        <select id="f-type"><option value="">Any</option></select>
+      </label>
+      <label>Price
+        <select id="f-price">
+          <option value="">Any</option>
+          <option value="u15">Under $15</option>
+          <option value="15-25">$15 to $25</option>
+          <option value="25-50">$25 to $50</option>
+          <option value="50+">$50 and up</option>
+          <option value="none">No price yet</option>
+        </select>
+      </label>
+      <label>Sort
+        <select id="f-sort">
+          <option value="newest">Newest first</option>
+          <option value="family">Top scores</option>
+          <option value="price-low">Cheapest first</option>
+          <option value="price-high">Priciest first</option>
+          <option value="name">Name A–Z</option>
+          <option value="year">Year, newest</option>
+        </select>
+      </label>
+    </div>
+    <div id="filters" class="filters">
+      <button class="chip on" data-filter="all">All</button>
+      <button class="chip" data-filter="mine-love">I loved</button>
+      <button class="chip" data-filter="mine-skip">I'd skip</button>
+      <button class="chip" data-filter="unrated">Not rated by me</button>
+      <button class="chip" data-filter="family-love">Family loved</button>
+    </div>
+
+    <section id="list" aria-live="polite"></section>
+
+    <footer><button id="export" class="link">Download the list as CSV</button></footer>
+  </main>
+
+  <dialog id="sheet">
+    <form id="wine-form" method="dialog">
+      <h2 id="sheet-title">New bottle</h2>
+      <div id="sheet-photo" class="sheet-photo"></div>
+      <p id="label-status" class="status"></p>
+      <input type="hidden" name="id">
+      <div class="tabs kind" role="radiogroup" aria-label="What is it?">
+        <label class="tab"><input type="radio" name="category" value="wine" checked> 🍷 Wine</label>
+        <label class="tab"><input type="radio" name="category" value="spirit"> 🥃 Spirit</label>
+      </div>
+      <label>Name <input name="name" autocomplete="off"></label>
+      <label><span id="maker-label">Winery</span> <input name="winery" autocomplete="off"></label>
+      <div class="row">
+        <label class="for-wine">Year <input name="year" inputmode="numeric" autocomplete="off"></label>
+        <label>Type <select name="type"></select></label>
+      </div>
+      <label class="for-wine">Grape <input name="grape" autocomplete="off"></label>
+      <div class="row for-spirit">
+        <label>Age <input name="age" placeholder="12 Year" autocomplete="off"></label>
+        <label>ABV % <input name="abv" inputmode="decimal" placeholder="45 or 90 proof" autocomplete="off"></label>
+      </div>
+      <div class="price-row">
+        <label>Price ($) <input name="price" inputmode="decimal" placeholder="18.99" autocomplete="off"></label>
+        <button type="button" id="price-btn" class="secondary" hidden>🔎 Find price</button>
+      </div>
+      <p id="price-source" class="hint"></p>
+      <p class="label">What did you think?</p>
+      <div id="sheet-scale" class="scale big" role="group" aria-label="Your score"></div>
+      <p id="sheet-score-label" class="hint"></p>
+      <label>Note <input name="note" placeholder="too dry, great with steak…" autocomplete="off"></label>
+      <p id="save-status" class="status"></p>
+      <div class="buttons">
+        <button type="button" id="delete-btn" class="danger" hidden>Remove</button>
+        <span class="grow"></span>
+        <button value="cancel" formnovalidate class="secondary">Cancel</button>
+        <button value="save" id="save-btn" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="account">
+    <form method="dialog">
+      <h2>You're signed in</h2>
+      <p>As <b id="acct-name"></b> (<span id="acct-email"></span>). Your scores and notes are saved under this name.</p>
+      <div class="buttons">
+        <button type="button" id="signout" class="danger">Sign out</button>
+        <span class="grow"></span>
+        <button class="primary">Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="vendor/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -2,3 +2,8 @@ data/
 .env
 __pycache__/
 *.pyc
+node_modules/
+shots/
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.env

@@ -1,4 +1,4 @@
-name: CI
+name: Tests
 on:
   push:
     branches: [main]
@@ -7,32 +7,31 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.13"
-      - run: pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -v
-
-  docker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build the image
-        run: docker build -t wine-list .
-      - name: Start it and check it answers
+          node-version: 22
+      - name: Install the test tools
         run: |
-          mkdir -p data
-          docker run -d --name wine -p 8080:8080 -v "$PWD/data:/app/data" wine-list
-          for i in $(seq 1 30); do
-            curl -fsS http://localhost:8080/api/health && break
-            sleep 1
-          done
-          curl -fsS http://localhost:8080/ | grep -q "Family wine list"
-          curl -fsS -X POST http://localhost:8080/api/sync -H 'Content-Type: application/json' \
-            -d '{"since":0,"wines":[{"id":"ci1","name":"CI test","updated_at":"2026-01-01T00:00:00.000Z"}],"ratings":[]}' \
-            | grep -q '"applied": 1'
-          ls data/wine.db data/backups/
+          npm install --no-save --no-package-lock playwright supabase@3.7.0
+          npx playwright install --with-deps chromium
+      - name: Start a local Supabase with this repo's database and function
+        run: |
+          # The function talks to a fake Claude that the browser test runs.
+          printf 'ANTHROPIC_API_KEY=test-key\nANTHROPIC_BASE_URL=http://host.docker.internal:8765\n' > supabase/functions/.env
+          npx supabase start -x studio,imgproxy,realtime,logflare,vector,supavisor,postgres-meta
+      - name: Run the tests
+        run: |
+          eval "$(npx supabase status -o env)"
+          export SUPABASE_URL="$API_URL" SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY" SUPABASE_SECRET_KEY="$SECRET_KEY" MAILPIT_URL="${MAILPIT_URL:-http://127.0.0.1:54324}" SHOTS_DIR="$PWD/shots"
+          node --test --test-reporter=spec --test-timeout=120000 tests/e2e.test.mjs
       - if: always()
-        run: docker logs wine || true
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-screenshots
+          path: shots/
+          if-no-files-found: ignore
+      - if: failure()
+        run: docker logs supabase_edge_runtime_wine-tracker 2>&1 | tail -50 || true

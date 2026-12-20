@@ -1,0 +1,45 @@
+# Applies database changes (supabase/migrations) and deploys the label-reading
+# and price function (supabase/functions/claude) to the live Supabase project.
+# Runs when those folders change on main, or by hand from the Actions tab.
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   SUPABASE_ACCESS_TOKEN   a personal access token from supabase.com/dashboard/account/tokens
+#   SUPABASE_DB_PASSWORD    the database password you chose when creating the project
+name: Deploy Supabase
+on:
+  push:
+    branches: [main]
+    paths: ["supabase/**", "web/config.js"]
+  workflow_dispatch:
+
+concurrency: deploy-supabase
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_YES: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the setup
+        id: setup
+        run: |
+          if python3 scripts/supabase_config.py ref && [ -n "$SUPABASE_ACCESS_TOKEN" ] && [ -n "$SUPABASE_DB_PASSWORD" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not set up yet: fill in web/config.js and add the SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD secrets (see README.md). Skipping."
+          fi
+      - name: Link the project
+        if: steps.setup.outputs.ready == 'true'
+        run: npx --yes supabase@3.7.0 link --project-ref "$(python3 scripts/supabase_config.py ref)"
+      - name: Apply database changes
+        if: steps.setup.outputs.ready == 'true'
+        run: npx --yes supabase@3.7.0 db push --remote --password "$SUPABASE_DB_PASSWORD"
+      - name: Deploy the Claude function
+        if: steps.setup.outputs.ready == 'true'
+        run: npx --yes supabase@3.7.0 functions deploy claude --no-verify-jwt --use-api

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  // Used by the Supabase CLI: for `supabase start` (the local copy the tests run
+  // against) and for the deploy workflow. Settings of the live project are made
+  // in the Supabase dashboard; see README.md.
+  "project_id": "wine-tracker",
+
+  "auth": {
+    "site_url": "http://127.0.0.1:8000",
+    "email": {
+      "otp_length": 6,
+      // Locally, let tests ask for a new code right away (the live project waits 60s).
+      "max_frequency": "1s",
+      // Sign-in emails show a code to type in, not a link (both templates: a
+      // family member's first sign-in creates their account).
+      "template": {
+        "magic_link": { "subject": "Your wine list sign-in code", "content_path": "./supabase/templates/sign-in-code.html" },
+        "confirmation": { "subject": "Your wine list sign-in code", "content_path": "./supabase/templates/sign-in-code.html" }
+      }
+    },
+    // Only emails in the family table get an account.
+    "hook": {
+      "before_user_created": { "enabled": true, "uri": "pg-functions://postgres/public/hook_family_only" }
+    }
+  },
+
+  "functions": {
+    // The function checks the caller itself (signed in and on the family list).
+    "claude": { "verify_jwt": false }
+  }
+}

@@ -1,137 +1,134 @@
-# Family wine list
+# Family wine & spirits list
 
-Snap a photo of a wine label, say whether you liked it, and never forget again.
-The whole family shares one list, and everyone keeps their own ratings
+Snap a photo of a wine or spirits label, score it from 1 to 10, and never forget
+again. The whole family shares one list, and everyone keeps their own scores
 ("Mom: 9/10 · Loved it, Dad: 3/10 · Not for me").
 
-It runs in a Docker container on any always-on machine at home (PC, NAS or
-Raspberry Pi) and keeps everything in a real SQLite database. Phones save
-everything locally first and sync with the server whenever they can reach it.
+There's no server at home any more:
 
-## Start it
-
-```sh
-cp .env.example .env        # optional: add an Anthropic API key for label reading
-docker compose up -d --build
-```
-
-Then open `http://<server-ip>:8080` on your phone. The first time, pick your
-name. Use the browser's **Add to Home Screen** to make it feel like an app.
-
-To find the server's IP: `hostname -I` on Linux or a Pi, `ipconfig` on Windows,
-or look at your router's list of devices.
+- **The app** is a few plain files (`web/`) served by Hostinger from a subdomain,
+  with free HTTPS. Hostinger pulls them from GitHub, so a merge to `main` updates
+  the site by itself.
+- **The data** lives in a free Supabase project: a Postgres database, a private
+  bucket for label photos, and email sign-in.
+- **Label reading and prices** run in a Supabase Edge Function (`supabase/functions/claude`)
+  that holds the Anthropic API key, so the key never reaches a phone.
+- **A daily GitHub job** pings the database so the free project never pauses.
 
 ## How it works
 
-- **The phone saves first.** Every bottle and rating goes into the phone's own
-  storage, so it works in the store with no signal.
-- **It syncs when it can reach home:** when the app opens, when you switch
-  back to it, when the network comes back, and every 30 seconds while it's open.
-  The pill at the top shows "Backed up at home" or "N waiting for home Wi-Fi".
-  Tap it to sync right away.
-- **Everyone keeps their own ratings.** Each person picks their name once per
-  phone. Names are matched ignoring case and extra spaces, so "mom" and "Mom"
-  are the same person.
-- **If two phones change the same thing**, the most recent change wins.
-- **Scores from 1 to 10.** Each person scores a bottle from 1 to 10. Scores are
-  grouped for the filters: 1-4 is "Not for me", 5-7 is "It's fine" and 8-10 is
-  "Loved it". Ratings made before scores became 3, 6 or 9.
-- **Label reading is optional.** With `ANTHROPIC_API_KEY` in `.env`, the server
-  sends the label photo to Claude and fills in name, winery, year, type and
-  grape, and crops the photo to just the label so every bottle looks alike in the
-  list. Without a key you type them in. Label reading needs the server, so in
-  the store it only works if you've set up remote access (below).
-- **Prices.** Each bottle has a price. With the same API key, tapping
-  **Find price** (or snapping a label) has Claude search the web: Total Wine
-  first, and if it isn't sold there, another well-known US store. The card shows
-  the price and where it came from, with a link. Total Wine prices differ a bit
-  by state and store, so treat it as a ballpark. You can always type in what you
-  paid instead; it's saved as "Josh paid".
-- **Filter and sort.** Narrow the list by type (red, white...) and price range,
-  and sort by newest, top family scores, cheapest, priciest, name or year. The
-  search box also matches who added a bottle.
+- **Sign in with a code.** Type your email, get a 6-digit code, type it in. Only
+  emails in the `family` table can sign in, and each email is a person's name
+  in the app. Phones stay signed in.
+- **Online only.** Everything is saved straight to Supabase. With no signal, the
+  app says "No connection. Check your signal and try again." and keeps what you
+  typed, so you just tap Save again. In a store with no service, take photos
+  with the camera, then use **Add from photos you already took** later: pick
+  several at once and they open one after another.
+- **Photos are redrawn on the phone** before upload. That shrinks them and drops
+  the camera's hidden details (GPS location, time, phone model). Label reading
+  crops the picture to just the label.
+- **Scores from 1 to 10**, grouped for the filters: 1-4 is "Not for me", 5-7 is
+  "It's fine" and 8-10 is "Loved it". Everyone sees everyone's scores, and each
+  person can only change their own (the database enforces it).
+- **Wine and spirits.** Spirits have a distillery, a spirit type, an age
+  statement and ABV (type `45` or `90 proof`). The All / Wine / Spirits tabs pick
+  what the list shows.
+- **Prices.** Find price (or snapping a label) has Claude search Total Wine
+  first, then another well-known US store. A price you type in is saved as
+  "Josh paid".
+- **Filter, sort, search and CSV export** ("Download the list as CSV" at the bottom).
 
-## Your data
+## Setting it up
 
-Everything lives in `./data` next to `docker-compose.yml`:
+You do these once. Nothing here needs a key or password pasted into a chat:
+each one goes straight into the place named.
+
+### 1. Supabase
+
+1. Create a free project at [supabase.com](https://supabase.com). Keep the
+   database password you choose in your password manager.
+2. Put the project's address and public key in `web/config.js` (edit it on
+   GitHub with the pencil icon): **Project Settings > API Keys** has the
+   publishable key (`sb_publishable_...`), and **Project Settings > Data API**
+   (or the **Connect** button) has the Project URL. Both are meant to be public.
+3. In GitHub, **Settings > Secrets and variables > Actions > New repository
+   secret**, add:
+   - `SUPABASE_ACCESS_TOKEN`: make one at **supabase.com > Account > Access Tokens**.
+   - `SUPABASE_DB_PASSWORD`: the database password from step 1.
+
+   Then **Actions > Deploy Supabase > Run workflow**. It creates the tables,
+   the security rules and the photo bucket, and deploys the Claude function. It
+   runs again by itself whenever `supabase/` changes on `main`.
+4. In the Supabase dashboard:
+   - **Edge Functions > Secrets**: add `ANTHROPIC_API_KEY`. Optional:
+     `LABEL_MODEL` and `PRICE_MODEL` (default `claude-opus-5-5`).
+   - **Authentication > Hooks**: add a **Before User Created** hook, type
+     Postgres, function `public.hook_family_only`. Then only family emails can
+     even get a code. (Without it, a stranger could make an empty account, but
+     still couldn't see anything.)
+   - **Authentication > Emails > SMTP Settings**: Supabase's own email only
+     reaches members of your Supabase team, 2 an hour, so send through a
+     mailbox on your Hostinger plan (make one like `wine@yourdomain.com` in
+     hPanel > Emails): host `smtp.hostinger.com`, port `465`, that address and
+     its password.
+   - **Authentication > Emails > Templates**: in both **Magic Link** and
+     **Confirm signup**, paste `supabase/templates/sign-in-code.html` so the
+     email shows a code (a family member's first sign-in uses Confirm signup).
+   - **Authentication > URL Configuration**: set Site URL to the app's address.
+   - **Table Editor > family > Insert row** for each person: their email in
+     lower case, and the name the app shows.
+
+### 2. Hostinger
+
+1. **Domains > Subdomains**: create one, like `wine.yourdomain.com`, and turn
+   on its free SSL (**Security > SSL**).
+2. **Websites > Manage > Advanced > Git**: Connect with GitHub, pick this
+   repository, branch `main`, source directory `web`, and as root directory the
+   subdomain's folder. Deploy, and leave auto-deployment on.
+
+### 3. Switch off the old home server
+
+The old list was only test entries, so nothing is copied over. On R2D2:
+
+```sh
+cd ~/Wine-Tracker
+sudo docker compose down
+```
+
+Do this before any `git pull` there (the Docker files are gone from `main`).
+After that, nothing needs to run at home. `data/` holds the old test list if you
+want to look at it; otherwise delete the folder.
+
+## Changing things later
+
+- **Add a family member**: a row in the `family` table.
+- **The app**: edit `web/`; merging to `main` updates the site.
+- **The database**: add a file to `supabase/migrations/`; the Deploy Supabase
+  workflow applies it.
+- **Models**: the `LABEL_MODEL` / `PRICE_MODEL` function secrets.
+
+## Files
 
 | Path | What |
 | --- | --- |
-| `data/wine.db` | The database (`wines` and `ratings` tables) |
-| `data/photos/` | Label photos |
-| `data/backups/wine-YYYY-MM-DD.db` | A copy taken every day; the last 14 are kept |
+| `web/` | The app: plain HTML, CSS and JavaScript, no build step. `web/config.js` says which Supabase project. |
+| `supabase/migrations/` | Tables (`family`, `bottles`, `ratings`), security rules, photo bucket, keep-alive |
+| `supabase/functions/claude/` | Label reading and price lookup |
+| `scripts/supabase_config.py` | Reads `web/config.js` for the workflows |
+| `.github/workflows/` | Tests, Supabase deploy, daily keep-alive |
 
-**Download as CSV:** the link at the bottom of the app, or
-`http://<server-ip>:8080/api/export.csv`.
+## Tests
 
-**Restore a backup:**
-
-```sh
-docker compose stop
-cp data/backups/wine-2026-12-01.db data/wine.db
-rm -f data/wine.db-wal data/wine.db-shm
-docker compose start
-```
-
-Phones that already synced keep their copy and will send any newer changes back.
-
-## Limits
-
-- **It can't sync the moment the phone joins Wi-Fi.** Phones don't let web apps
-  run in the background, so syncing happens the next time someone opens the
-  app at home. Nothing is lost before then; it's all saved on the phone.
-- **Phones need HTTPS to open the app away from home.** Over plain `http://`
-  the browser won't keep an offline copy of the app itself, so it only opens
-  while you're on home Wi-Fi. Your saved data is still there next time it
-  opens. Two fixes:
-
-### Option 1: Tailscale (easiest, and syncs from anywhere)
-
-1. Install Tailscale on the server and sign in.
-2. Run `tailscale serve --bg 8080`. It prints an address like
-   `https://wine-server.your-tailnet.ts.net`.
-3. Install the Tailscale app on each phone, sign in to the same account (or
-   share the machine with family members), and open that address.
-
-Now the app opens offline, and phones sync and read labels from anywhere.
-
-### Option 2: Caddy (home network only)
-
-Put [Caddy](https://caddyserver.com) in front with `tls internal`, then install
-Caddy's root certificate on each phone. This gives HTTPS at home but not away
-from home, and installing certificates on phones is fiddly, so Tailscale is the
-better choice for most families.
-
-## Updating
+They run on every pull request against a local Supabase, in a phone-sized
+browser, with a fake Claude. To run them yourself (needs Docker and Node):
 
 ```sh
-git pull
-docker compose up -d --build
+npm install --no-save playwright supabase
+npx playwright install chromium
+printf 'ANTHROPIC_API_KEY=test-key\nANTHROPIC_BASE_URL=http://host.docker.internal:8765\n' > supabase/functions/.env
+npx supabase start
+eval "$(npx supabase status -o env)"
+SUPABASE_URL=$API_URL SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY SUPABASE_SECRET_KEY=$SECRET_KEY \
+  node --test tests/e2e.test.mjs
 ```
-
-## Settings (`.env`)
-
-| Name | Default | What |
-| --- | --- | --- |
-| `ANTHROPIC_API_KEY` | (empty) | Turns on label reading and price lookup |
-| `LABEL_MODEL` | `claude-opus-5-5` | Claude model used to read labels |
-| `PRICE_MODEL` | same as `LABEL_MODEL` | Claude model used to look up prices (with web search) |
-| `WINE_PORT` | `8080` | Port on this machine the app is served on |
-| `TZ` | `America/New_York` | Names daily backups by your local date |
-| `BACKUP_KEEP` | `14` | How many daily backups to keep |
-
-## Development
-
-```sh
-pip install -r requirements.txt
-python server/app.py                       # serves on :8080, data in ./data
-python -m unittest discover -s tests -v    # server tests
-python tests/e2e/phone_test.py             # browser test, see the file's header
-```
-
-The server is plain Python (standard library plus the `anthropic` SDK). The app
-is plain HTML, CSS and JavaScript in `static/`, with no build step.
-
-API: `POST /api/sync` (send changes, get everything newer than `since`),
-`POST /api/label` (read a label photo), `GET /api/config`, `GET /api/health`,
-`GET /api/export.csv`.

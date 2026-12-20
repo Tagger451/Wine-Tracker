@@ -1,6 +1,0 @@
-data
-.env
-.git
-tests
-__pycache__
-*.pyc
