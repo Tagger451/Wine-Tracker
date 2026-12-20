@@ -1,6 +1,6 @@
 // Keeps the app opening with no signal (on HTTPS or localhost only; browsers
 // don't run service workers over plain http on the LAN).
-const SHELL = "wine-shell-v2";
+const SHELL = "wine-shell-v3";
 const PHOTOS = "wine-photos-v1";
 const SHELL_FILES = ["/", "/index.html", "/app.js", "/style.css", "/manifest.webmanifest", "/icon.svg"];
 

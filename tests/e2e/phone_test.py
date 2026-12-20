@@ -51,7 +51,7 @@ with sync_playwright() as pw:
     p.fill("#wine-form input[name=winery]", "Marqués de Cáceres")
     p.fill("#wine-form input[name=year]", "2018")
     p.select_option("#wine-form select[name=type]", "Red")
-    p.click("#sheet .v-love")
+    p.click("#sheet-scale [data-score=\"9\"]")
     p.fill("#wine-form input[name=note]", "great with steak")
     p.click("#wine-form button[value=save]")
     wait_pill(p, "Backed up at home")
@@ -66,7 +66,7 @@ with sync_playwright() as pw:
     p.fill("#wine-form input[name=name]", "Vinho Verde")
     p.select_option("#wine-form select[name=type]", "White")
     p.click("#wine-form button[value=save]")
-    p.locator(".card", has_text="Rioja").locator("button.v-fine").click()
+    p.locator(".card", has_text="Rioja").locator(".scale [data-score=\"6\"]").click()
     wait_pill(p, "2 waiting for home Wi-Fi")
     p.screenshot(path=os.path.join(tempfile.gettempdir(), "wine-offline.png"), full_page=True)
     print("2 ok:", pill(p))
@@ -88,7 +88,7 @@ with sync_playwright() as pw:
     assert photo.startswith("/photos/"), photo
     assert urllib.request.urlopen(BASE + photo).status == 200
     rioja = [r for r in data["ratings"] if r["person"] == "Josh"][0]
-    assert rioja["verdict"] == "fine" and rioja["note"] == "great with steak", rioja
+    assert rioja["verdict"] == "fine" and rioja["score"] == 6 and rioja["note"] == "great with steak", rioja
     print("3 ok: server has", names, "photo", photo)
 
     # 4. Mom on her own phone
@@ -101,8 +101,8 @@ with sync_playwright() as pw:
     m.fill("#who-form input[name=name]", "Mom")
     m.click("#who-form button.primary")
     m.wait_for_selector(".card")
-    m.locator(".card", has_text="Rioja").locator("button.v-skip").click()
-    m.locator(".card", has_text="Vinho").locator("button.v-love").click()
+    m.locator(".card", has_text="Rioja").locator(".scale [data-score=\"2\"]").click()
+    m.locator(".card", has_text="Vinho").locator(".scale [data-score=\"10\"]").click()
     wait_pill(m, "Backed up at home")
     print("4 ok: mom sees", m.locator(".card h3").all_inner_texts())
 

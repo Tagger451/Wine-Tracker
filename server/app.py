@@ -41,6 +41,20 @@ PRICE_MODEL = os.environ.get("PRICE_MODEL", LABEL_MODEL)
 BASELINE_STORE = "totalwine.com"
 
 VERDICTS = ("love", "fine", "skip")
+# Ratings are a 1-10 score, grouped into the three verdicts the filters use.
+# A rating with only a verdict (an older phone, or a rating from before scores)
+# gets the middle score of its group.
+MID_SCORE = {"skip": 3, "fine": 6, "love": 9}
+
+
+def verdict_for(score):
+    if 1 <= score <= 4:
+        return "skip"
+    if 5 <= score <= 7:
+        return "fine"
+    if 8 <= score <= 10:
+        return "love"
+    return ""
 WINE_FIELDS = ("name", "winery", "year", "type", "grape")
 # price is kept as text ("18.99") so a phone can never round it; source says where it came from
 PRICE_FIELDS = ("price", "price_source", "price_url", "price_checked_at")
@@ -71,6 +85,7 @@ CREATE TABLE IF NOT EXISTS ratings (
     wine_id     TEXT NOT NULL,
     person      TEXT NOT NULL,
     verdict     TEXT NOT NULL DEFAULT '',
+    score       INTEGER NOT NULL DEFAULT 0,
     note        TEXT NOT NULL DEFAULT '',
     updated_at  TEXT NOT NULL,
     rev         INTEGER NOT NULL,
@@ -134,6 +149,16 @@ class Store:
         for col in PRICE_FIELDS:
             if col not in have:
                 self.db.execute(f"ALTER TABLE wines ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        have = {r["name"] for r in self.db.execute("PRAGMA table_info(ratings)")}
+        if "score" not in have:
+            self.db.execute("ALTER TABLE ratings ADD COLUMN score INTEGER NOT NULL DEFAULT 0")
+        # Ratings from before scores: give each the middle of its group, and a new rev
+        # so every phone picks the score up on its next sync.
+        old = self.db.execute(
+            "SELECT wine_id, person, verdict FROM ratings WHERE score = 0 AND verdict != ''").fetchall()
+        for r in old:
+            self.db.execute("UPDATE ratings SET score=?, rev=? WHERE wine_id=? AND person=?",
+                            (MID_SCORE.get(r["verdict"], 0), self._next_rev(), r["wine_id"], r["person"]))
 
     # -- revisions: a server-side counter, so phone clocks never matter for "what changed"
     def _next_rev(self):
@@ -209,6 +234,17 @@ class Store:
             raise ValueError("bad rating")
         if verdict and verdict not in VERDICTS:
             raise ValueError("bad verdict")
+        raw_score = r.get("score")
+        if raw_score in (None, "", 0, "0"):
+            score = MID_SCORE.get(verdict, 0)
+        else:
+            try:
+                score = int(raw_score)
+            except (TypeError, ValueError):
+                raise ValueError("bad score") from None
+            if not 1 <= score <= 10:
+                raise ValueError("bad score")
+            verdict = verdict_for(score)
         updated_at = clean_text(r.get("updated_at"), 40) or now_iso()
         existing = self.db.execute(
             "SELECT updated_at FROM ratings WHERE wine_id=? AND person=?", (wine_id, person)
@@ -217,12 +253,12 @@ class Store:
             return False
         rev = self._next_rev()
         self.db.execute(
-            """INSERT INTO ratings(wine_id, person, verdict, note, updated_at, rev)
-               VALUES(?, ?, ?, ?, ?, ?)
+            """INSERT INTO ratings(wine_id, person, verdict, score, note, updated_at, rev)
+               VALUES(?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(wine_id, person) DO UPDATE SET
-                 verdict=excluded.verdict, note=excluded.note,
+                 verdict=excluded.verdict, score=excluded.score, note=excluded.note,
                  updated_at=excluded.updated_at, rev=excluded.rev""",
-            (wine_id, person, verdict, clean_text(r.get("note"), 500), updated_at, rev),
+            (wine_id, person, verdict, score, clean_text(r.get("note"), 500), updated_at, rev),
         )
         return True
 
@@ -264,18 +300,19 @@ class Store:
             rows = self.db.execute(
                 """SELECT w.name, w.winery, w.year, w.type, w.grape, w.price, w.price_source,
                           w.price_url, w.added_by, w.created_at,
-                          r.person, r.verdict, r.note, r.updated_at
+                          r.person, r.score, r.verdict, r.note, r.updated_at
                    FROM wines w LEFT JOIN ratings r ON r.wine_id = w.id
                    WHERE w.deleted = 0 ORDER BY w.name, r.person""").fetchall()
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow(["wine", "winery", "year", "type", "grape", "price", "price_from",
                          "price_link", "added_by", "added_at",
-                         "person", "verdict", "note", "rated_at"])
+                         "person", "score", "verdict", "note", "rated_at"])
         labels = {"love": "Loved it", "fine": "It's fine", "skip": "Not for me"}
         for r in rows:
             r = list(r)
-            r[11] = labels.get(r[11], r[11] or "")
+            r[11] = r[11] or ""  # 0 = no score
+            r[12] = labels.get(r[12], r[12] or "")
             writer.writerow(["" if v is None else v for v in r])
         return out.getvalue()
 
@@ -322,24 +359,51 @@ LABEL_SCHEMA = {
         "year": {"type": "string", "description": "Vintage year, or empty (NV if non-vintage)"},
         "type": {"type": "string", "enum": ["Red", "White", "Rosé", "Sparkling", "Dessert", "Other", ""]},
         "grape": {"type": "string", "description": "Grape variety or blend, or empty"},
+        "label_box": {
+            "type": "object",
+            "description": "The front label, in pixels of this image: left, top, right, bottom. "
+                           "All 0 if no label is visible.",
+            "properties": {k: {"type": "integer"} for k in ("left", "top", "right", "bottom")},
+            "required": ["left", "top", "right", "bottom"],
+            "additionalProperties": False,
+        },
     },
-    "required": ["name", "winery", "year", "type", "grape"],
+    "required": ["name", "winery", "year", "type", "grape", "label_box"],
     "additionalProperties": False,
 }
 
 LABEL_PROMPT = (
     "This is a photo of a wine bottle label. Read what is printed on it and fill in the "
     "fields. Use only what you can see or confidently infer from the label (for example, "
-    "a Chianti is Sangiovese and red). Leave a field empty rather than guess."
+    "a Chianti is Sangiovese and red). Leave a field empty rather than guess. "
+    "Also give the box around the front label (the paper label with the wine's name), in "
+    "absolute pixel coordinates of this image, so the app can crop the photo to it."
 )
+
+
+def clean_box(box, width, height):
+    """A label box the phone can crop to, clamped to the image, or None if it isn't usable."""
+    try:
+        left, top, right, bottom = (int(box[k]) for k in ("left", "top", "right", "bottom"))
+    except (TypeError, KeyError, ValueError):
+        return None
+    if width and height:
+        left, right = max(0, min(left, width)), max(0, min(right, width))
+        top, bottom = max(0, min(top, height)), max(0, min(bottom, height))
+    if right - left < 40 or bottom - top < 40:
+        return None
+    if width and height and (right - left) * (bottom - top) > 0.95 * width * height:
+        return None  # already just the label: nothing to crop
+    return {"left": left, "top": top, "right": right, "bottom": bottom}
 
 
 def label_reading_enabled():
     return bool(os.environ.get("ANTHROPIC_API_KEY"))
 
 
-def read_label(data_url, client=None):
-    """Send the label photo to Claude and return the parsed fields."""
+def read_label(data_url, client=None, width=0, height=0):
+    """Send the label photo to Claude and return the parsed fields, plus label_box
+    (or None) for cropping. width/height are the photo's size, as the phone sent it."""
     m = PHOTO_RE.match(data_url or "")
     if not m:
         raise ValueError("expected a JPEG, PNG or WebP data URL")
@@ -357,7 +421,8 @@ def read_label(data_url, client=None):
             "content": [
                 {"type": "image", "source": {
                     "type": "base64", "media_type": f"image/{m.group(1)}", "data": m.group(2)}},
-                {"type": "text", "text": LABEL_PROMPT},
+                {"type": "text", "text": LABEL_PROMPT + (
+                    f" The image is {width}x{height} pixels." if width and height else "")},
             ],
         }],
     )
@@ -365,7 +430,9 @@ def read_label(data_url, client=None):
         raise RuntimeError("Claude couldn't read this label")
     text = next((b.text for b in response.content if b.type == "text"), "")
     data = json.loads(text)
-    return {f: clean_text(data.get(f), 20 if f == "year" else 200) for f in WINE_FIELDS}
+    out = {f: clean_text(data.get(f), 20 if f == "year" else 200) for f in WINE_FIELDS}
+    out["label_box"] = clean_box(data.get("label_box"), width, height)
+    return out
 
 
 # ---------------------------------------------------------------- price lookup
@@ -553,7 +620,11 @@ class Handler(BaseHTTPRequestHandler):
             if not label_reading_enabled():
                 return self._send(503, {"error": "label reading is off (no ANTHROPIC_API_KEY)"})
             try:
-                return self._send(200, read_label(body.get("image")))
+                try:
+                    width, height = int(body.get("width") or 0), int(body.get("height") or 0)
+                except (TypeError, ValueError):
+                    width = height = 0
+                return self._send(200, read_label(body.get("image"), width=width, height=height))
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
             except Exception as e:  # network, auth, refusal: the user can still type it in
