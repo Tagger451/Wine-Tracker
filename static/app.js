@@ -7,6 +7,11 @@ const VERDICTS = {
   fine: { label: "It's fine", icon: "~" },
   skip: { label: "Not for me", icon: "✕" },
 };
+// A rating is a score from 1 to 10, grouped into three verdicts for the filters.
+const MID_SCORE = { skip: 3, fine: 6, love: 9 };
+const verdictFor = (score) => (score >= 8 ? "love" : score >= 5 ? "fine" : score >= 1 ? "skip" : "");
+// Ratings made before scores (or on a phone with the old app) only have a verdict.
+const scoreOf = (r) => Number(r?.score) || MID_SCORE[r?.verdict] || 0;
 const SYNC_EVERY_MS = 30000;
 const WINE_FIELDS = ["name", "winery", "year", "type", "grape"];
 const PRICE_BANDS = {
@@ -127,13 +132,15 @@ async function deleteWine(id) {
   await saveWine({ ...w, deleted: 1 });
 }
 
-async function rate(wineId, verdict, note) {
+async function rate(wineId, score, note) {
   const key = ratingKey(wineId, state.me);
   const prev = state.ratings[key] || {};
+  score = score === undefined ? scoreOf(prev) : score;
   const r = {
     wine_id: wineId,
     person: state.me,
-    verdict: verdict === undefined ? prev.verdict || "" : verdict,
+    score,
+    verdict: verdictFor(score),
     note: note === undefined ? prev.note || "" : note,
     updated_at: nowIso(),
   };
@@ -228,11 +235,20 @@ function ratingsFor(wineId) {
 const priceOf = (w) => (w.price ? parseFloat(w.price) : NaN);
 const money = (p) => `$${Number(p).toFixed(2)}`;
 
-// How the family feels about a bottle, for sorting: loved by more people first, skipped last.
+// The family's average score; unrated bottles count as 0 so they sort last.
 function familyScore(wineId) {
-  const points = { love: 2, fine: 1, skip: -2 };
-  return ratingsFor(wineId).reduce((sum, r) => sum + (points[r.verdict] || 0), 0);
+  const rs = ratingsFor(wineId);
+  return rs.length ? rs.reduce((sum, r) => sum + scoreOf(r), 0) / rs.length : 0;
 }
+
+// Ten buttons, colored by group, with the chosen one highlighted.
+function scaleHtml(selected, action) {
+  return Array.from({ length: 10 }, (_, i) => {
+    const n = i + 1;
+    return `<button type="button" class="s s-${verdictFor(n)} ${n === selected ? "on" : ""}" data-action="${action}" data-score="${n}" aria-label="${n} out of 10, ${VERDICTS[verdictFor(n)].label}">${n}</button>`;
+  }).join("");
+}
+const scoreLabel = (score) => (score ? `${score}/10 · ${VERDICTS[verdictFor(score)].label}` : "");
 
 const SORTS = {
   newest: (a, b) => (b.created_at || "").localeCompare(a.created_at || ""),
@@ -257,7 +273,7 @@ function visibleWines() {
     .filter((w) => !state.type || (w.type || "") === state.type)
     .filter((w) => (PRICE_BANDS[state.priceBand] || PRICE_BANDS[""])(priceOf(w)))
     .filter((w) => {
-      const mine = state.ratings[ratingKey(w.id, state.me)]?.verdict;
+      const mine = verdictFor(scoreOf(state.ratings[ratingKey(w.id, state.me)]));
       const all = ratingsFor(w.id);
       switch (state.filter) {
         case "mine-love": return mine === "love";
@@ -298,6 +314,32 @@ function resizePhoto(file, maxSide = 1200) {
   });
 }
 
+// Crop a photo (data URL) to a box, with a little margin, so the list shows just the label.
+function cropPhoto(dataUrl, box) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const padX = (box.right - box.left) * 0.04, padY = (box.bottom - box.top) * 0.04;
+      const x = Math.max(0, box.left - padX), y = Math.max(0, box.top - padY);
+      const w = Math.min(img.width, box.right + padX) - x, h = Math.min(img.height, box.bottom + padY) - y;
+      const c = document.createElement("canvas");
+      c.width = Math.round(w);
+      c.height = Math.round(h);
+      c.getContext("2d").drawImage(img, x, y, w, h, 0, 0, c.width, c.height);
+      resolve(c.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => reject(new Error("couldn't crop photo"));
+    img.src = dataUrl;
+  });
+}
+
+const photoSize = (dataUrl) => new Promise((resolve) => {
+  const img = new Image();
+  img.onload = () => resolve({ width: img.width, height: img.height });
+  img.onerror = () => resolve({ width: 0, height: 0 });
+  img.src = dataUrl;
+});
+
 // ------------------------------------------------------------ rendering
 function renderPill() {
   const pill = $("#sync-pill");
@@ -323,7 +365,7 @@ function familyLine(wineId) {
   if (!rs.length) return "";
   return rs
     .sort((a, b) => (a.person === state.me ? -1 : b.person === state.me ? 1 : a.person.localeCompare(b.person)))
-    .map((r) => `<span class="who v-${r.verdict}">${esc(r.person === state.me ? "You" : r.person)}: ${VERDICTS[r.verdict].label}</span>`)
+    .map((r) => `<span class="who v-${verdictFor(scoreOf(r))}">${esc(r.person === state.me ? "You" : r.person)}: ${scoreLabel(scoreOf(r))}</span>`)
     .join("");
 }
 
@@ -364,17 +406,20 @@ function render() {
           ${price}
           ${mine.note ? `<p class="note">“${esc(mine.note)}”</p>` : ""}
           <p class="family">${familyLine(w.id)}</p>
-          <div class="verdicts">
-            ${Object.entries(VERDICTS).map(([k, v]) =>
-              `<button class="v v-${k} ${mine.verdict === k ? "on" : ""}" data-action="rate" data-verdict="${k}">${v.icon} ${v.label}</button>`
-            ).join("")}
-          </div>
+          <div class="scale" role="group" aria-label="Your score">${scaleHtml(scoreOf(mine), "rate")}</div>
         </div>
       </article>`;
   }).join("");
 }
 
 // ------------------------------------------------------------ the wine sheet
+function setSheetScore(score) {
+  const f = $("#wine-form");
+  f.dataset.score = String(score || 0);
+  $("#sheet-scale").innerHTML = scaleHtml(score, "pick");
+  $("#sheet-score-label").textContent = score ? scoreLabel(score) : "Tap a number: 1-4 not for me, 5-7 it's fine, 8-10 loved it";
+}
+
 let sheetPhoto = null;
 let sheetPrice = null; // {price_source, price_url, price_checked_at} from the last lookup in this sheet
 
@@ -392,8 +437,7 @@ function openSheet(wine, photoData) {
   $("#price-btn").hidden = !state.priceLookup;
   const mine = wine ? state.ratings[ratingKey(wine.id, state.me)] || {} : {};
   f.elements.note.value = mine.note || "";
-  f.dataset.verdict = mine.verdict || "";
-  document.querySelectorAll("#sheet .v").forEach((b) => b.classList.toggle("on", b.dataset.verdict === f.dataset.verdict));
+  setSheetScore(scoreOf(mine));
   const photo = photoData || wine?.local_photo || wine?.photo;
   $("#sheet-photo").innerHTML = photo ? `<img src="${esc(photo)}" alt="">` : "";
   $("#delete-btn").hidden = !wine;
@@ -454,16 +498,27 @@ async function readLabel(photoData) {
   const status = $("#label-status");
   status.textContent = "Reading the label…";
   try {
+    const { width, height } = await photoSize(photoData);
     const res = await fetch("/api/label", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: photoData }),
+      body: JSON.stringify({ image: photoData, width, height }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "failed");
     const f = $("#wine-form");
     for (const k of WINE_FIELDS) if (data[k] && !f.elements[k].value) f.elements[k].value = data[k];
     status.textContent = "Filled in from the label. Check it looks right.";
+    // Use just the label as the bottle's picture, so every bottle in the list looks alike.
+    if (data.label_box && sheetPhoto === photoData) {
+      try {
+        const cropped = await cropPhoto(photoData, data.label_box);
+        if (sheetPhoto === photoData) {
+          sheetPhoto = cropped;
+          $("#sheet-photo").innerHTML = `<img src="${esc(cropped)}" alt="">`;
+        }
+      } catch (_) { /* keep the whole photo */ }
+    }
     if (!f.elements.price.value) findPrice({ quiet: true });
   } catch (e) {
     status.textContent = navigator.onLine === false || !state.online
@@ -529,20 +584,20 @@ function wire() {
     const id = card.dataset.id;
     if (btn.dataset.action === "open") openSheet(state.wines[id]);
     if (btn.dataset.action === "rate") {
-      const cur = state.ratings[ratingKey(id, state.me)]?.verdict;
-      await rate(id, cur === btn.dataset.verdict ? "" : btn.dataset.verdict);
+      const cur = scoreOf(state.ratings[ratingKey(id, state.me)]);
+      const picked = Number(btn.dataset.score);
+      await rate(id, cur === picked ? 0 : picked); // tapping your score again clears it
       render();
       sync();
     }
   });
 
-  document.querySelectorAll("#sheet .v").forEach((b) =>
-    b.addEventListener("click", () => {
-      const f = $("#wine-form");
-      f.dataset.verdict = f.dataset.verdict === b.dataset.verdict ? "" : b.dataset.verdict;
-      document.querySelectorAll("#sheet .v").forEach((x) => x.classList.toggle("on", x.dataset.verdict === f.dataset.verdict));
-    })
-  );
+  $("#sheet-scale").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-score]");
+    if (!b) return;
+    const picked = Number(b.dataset.score);
+    setSheetScore(Number($("#wine-form").dataset.score) === picked ? 0 : picked);
+  });
   $("#wine-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (e.submitter?.value === "cancel") return $("#sheet").close();
@@ -571,8 +626,9 @@ function wire() {
     if (f.elements.id.value) fields.id = f.elements.id.value;
     const wine = await saveWine(fields, sheetPhoto);
     const mine = state.ratings[ratingKey(wine.id, state.me)] || {};
-    if ((f.dataset.verdict || "") !== (mine.verdict || "") || f.elements.note.value.trim() !== (mine.note || "")) {
-      await rate(wine.id, f.dataset.verdict || "", f.elements.note.value.trim());
+    const score = Number(f.dataset.score) || 0;
+    if (score !== scoreOf(mine) || f.elements.note.value.trim() !== (mine.note || "")) {
+      await rate(wine.id, score, f.elements.note.value.trim());
     }
     $("#sheet").close();
     render();

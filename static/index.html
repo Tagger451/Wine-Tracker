@@ -50,7 +50,7 @@
       <label>Sort
         <select id="f-sort">
           <option value="newest">Newest first</option>
-          <option value="family">Family faves</option>
+          <option value="family">Top scores</option>
           <option value="price-low">Cheapest first</option>
           <option value="price-high">Priciest first</option>
           <option value="name">Name A–Z</option>
@@ -96,11 +96,8 @@
       </div>
       <p id="price-source" class="hint"></p>
       <p class="label">What did you think?</p>
-      <div class="verdicts">
-        <button type="button" class="v v-love" data-verdict="love">♥ Loved it</button>
-        <button type="button" class="v v-fine" data-verdict="fine">~ It's fine</button>
-        <button type="button" class="v v-skip" data-verdict="skip">✕ Not for me</button>
-      </div>
+      <div id="sheet-scale" class="scale big" role="group" aria-label="Your score"></div>
+      <p id="sheet-score-label" class="hint"></p>
       <label>Note <input name="note" placeholder="too dry, great with steak…" autocomplete="off"></label>
       <div class="buttons">
         <button type="button" id="delete-btn" class="danger" hidden>Remove</button>

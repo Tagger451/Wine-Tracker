@@ -2,7 +2,7 @@
 
 Snap a photo of a wine label, say whether you liked it, and never forget again.
 The whole family shares one list, and everyone keeps their own ratings
-("Mom: Loved it, Dad: Not for me").
+("Mom: 9/10 · Loved it, Dad: 3/10 · Not for me").
 
 It runs in a Docker container on any always-on machine at home (PC, NAS or
 Raspberry Pi) and keeps everything in a real SQLite database. Phones save
@@ -33,9 +33,13 @@ or look at your router's list of devices.
   phone. Names are matched ignoring case and extra spaces, so "mom" and "Mom"
   are the same person.
 - **If two phones change the same thing**, the most recent change wins.
+- **Scores from 1 to 10.** Each person scores a bottle from 1 to 10. Scores are
+  grouped for the filters: 1-4 is "Not for me", 5-7 is "It's fine" and 8-10 is
+  "Loved it". Ratings made before scores became 3, 6 or 9.
 - **Label reading is optional.** With `ANTHROPIC_API_KEY` in `.env`, the server
   sends the label photo to Claude and fills in name, winery, year, type and
-  grape. Without a key you type them in. Label reading needs the server, so in
+  grape, and crops the photo to just the label so every bottle looks alike in the
+  list. Without a key you type them in. Label reading needs the server, so in
   the store it only works if you've set up remote access (below).
 - **Prices.** Each bottle has a price. With the same API key, tapping
   **Find price** (or snapping a label) has Claude search the web: Total Wine
@@ -44,7 +48,7 @@ or look at your router's list of devices.
   by state and store, so treat it as a ballpark. You can always type in what you
   paid instead; it's saved as "Josh paid".
 - **Filter and sort.** Narrow the list by type (red, white...) and price range,
-  and sort by newest, family favorites, cheapest, priciest, name or year. The
+  and sort by newest, top family scores, cheapest, priciest, name or year. The
   search box also matches who added a bottle.
 
 ## Your data

@@ -119,6 +119,20 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(call["messages"][0]["content"][0]["source"]["media_type"], "image/jpeg")
         self.assertEqual(call["output_config"]["format"]["type"], "json_schema")
 
+    def test_label_box_returned_and_clamped(self):
+        box = {"left": 300, "top": 250, "right": 1000, "bottom": 1300}
+        client = FakeClient({"name": "X", "winery": "", "year": "", "type": "", "grape": "",
+                             "label_box": box})
+        out = app.read_label(TINY_JPEG, client=client, width=900, height=1200)
+        self.assertEqual(out["label_box"], {"left": 300, "top": 250, "right": 900, "bottom": 1200})
+        self.assertIn("900x1200", client.calls[0]["messages"][0]["content"][1]["text"])
+
+    def test_no_label_box(self):
+        for box in ({"left": 0, "top": 0, "right": 0, "bottom": 0}, None,
+                    {"left": 0, "top": 0, "right": 900, "bottom": 1200}):
+            client = FakeClient({"name": "X", "label_box": box})
+            self.assertIsNone(app.read_label(TINY_JPEG, client=client, width=900, height=1200)["label_box"])
+
     def test_refusal_raises(self):
         with self.assertRaises(RuntimeError):
             app.read_label(TINY_JPEG, client=FakeClient({}, stop_reason="refusal"))
@@ -201,6 +215,71 @@ class PriceTests(unittest.TestCase):
         self.assertEqual(app.clean_price(9), "9.00")
         self.assertEqual(app.clean_price("free"), "")
         self.assertEqual(app.clean_price("-3"), "")
+
+
+class ScoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def store(self):
+        return app.Store(self.d / "wine.db", self.d / "photos", self.d / "backups")
+
+    def test_score_sets_the_group(self):
+        store = self.store()
+        wine = {"id": "s1", "name": "Rioja", "updated_at": "2026-12-01T00:00:00.000Z"}
+        cases = [(1, "skip"), (4, "skip"), (5, "fine"), (7, "fine"), (8, "love"), (10, "love")]
+        for i, (score, verdict) in enumerate(cases):
+            out = store.sync(0, [wine], [{"wine_id": "s1", "person": "Josh", "score": score,
+                                          "verdict": "love",  # the score wins
+                                          "updated_at": f"2026-12-02T00:00:0{i}.000Z"}])
+            r = out["ratings"][0]
+            self.assertEqual((r["score"], r["verdict"]), (score, verdict))
+        store.db.close()
+
+    def test_verdict_only_gets_middle_score_and_clearing_works(self):
+        store = self.store()
+        out = store.sync(0, [], [{"wine_id": "s1", "person": "Mom", "verdict": "fine",
+                                  "updated_at": "2026-12-01T00:00:00.000Z"}])
+        self.assertEqual(out["ratings"][0]["score"], 6)
+        out = store.sync(0, [], [{"wine_id": "s1", "person": "Mom", "score": 0, "verdict": "",
+                                  "updated_at": "2026-12-01T00:00:01.000Z"}])
+        self.assertEqual((out["ratings"][0]["score"], out["ratings"][0]["verdict"]), (0, ""))
+        store.db.close()
+
+    def test_bad_scores_rejected(self):
+        store = self.store()
+        for bad in (11, -1, "ten"):
+            with self.assertRaises(ValueError):
+                store.sync(0, [], [{"wine_id": "s1", "person": "Josh", "score": bad}])
+        store.db.close()
+
+    def test_old_ratings_carry_over(self):
+        import sqlite3
+        path = self.d / "wine.db"
+        old = sqlite3.connect(path)
+        old.executescript("""CREATE TABLE ratings (wine_id TEXT NOT NULL, person TEXT NOT NULL,
+            verdict TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL,
+            rev INTEGER NOT NULL, PRIMARY KEY (wine_id, person));
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO meta VALUES('rev', '3');
+            INSERT INTO ratings VALUES('w1', 'Josh', 'love', 'yum', 'x', 1);
+            INSERT INTO ratings VALUES('w1', 'Mom', 'skip', '', 'x', 2);
+            INSERT INTO ratings VALUES('w2', 'Josh', 'fine', '', 'x', 3);
+            INSERT INTO ratings VALUES('w3', 'Josh', '', 'no verdict', 'x', 3);""")
+        old.commit()
+        old.close()
+        store = app.Store(path, self.d / "photos", self.d / "backups")
+        out = store.sync(3, [], [])  # a phone that was up to date before the upgrade
+        got = {(r["wine_id"], r["person"]): r["score"] for r in out["ratings"]}
+        self.assertEqual(got, {("w1", "Josh"): 9, ("w1", "Mom"): 3, ("w2", "Josh"): 6})
+        store.db.close()
+        again = app.Store(path, self.d / "photos", self.d / "backups")  # restart changes nothing
+        self.assertEqual(again.sync(out["rev"], [], [])["ratings"], [])
+        again.db.close()
 
 
 class PriceStoreTests(unittest.TestCase):

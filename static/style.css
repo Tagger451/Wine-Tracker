@@ -124,3 +124,15 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color
 .price-row label { flex: 1; }
 .price-row button { padding: 10px 12px; white-space: nowrap; }
 .hint { margin: -4px 0 0; color: var(--muted); font-size: .85rem; min-height: 1em; }
+.scale { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; margin-top: 2px; }
+.s {
+  font: inherit; font-size: .85rem; padding: 7px 0; min-width: 0; border-radius: 8px;
+  border: 1px solid var(--line); background: transparent; color: var(--ink);
+}
+.scale.big .s { padding: 10px 0; font-size: 1rem; }
+.s.s-skip { border-bottom: 3px solid var(--skip); }
+.s.s-fine { border-bottom: 3px solid var(--fine); }
+.s.s-love { border-bottom: 3px solid var(--love); }
+.s.s-skip.on { background: var(--skip); border-color: var(--skip); color: #fff; }
+.s.s-fine.on { background: var(--fine); border-color: var(--fine); color: #fff; }
+.s.s-love.on { background: var(--love); border-color: var(--love); color: #fff; }
