@@ -87,23 +87,18 @@ each one goes straight into the place named.
    repository, branch `main`, source directory `web`, and as root directory the
    subdomain's folder. Deploy, and leave auto-deployment on.
 
-### 3. Copy the old list (once)
+### 3. Switch off the old home server
 
-On the machine that ran the old Docker app:
+The old list was only test entries, so nothing is copied over. On R2D2:
 
 ```sh
 cd ~/Wine-Tracker
-sudo docker compose down     # stop the old app so nothing changes mid-copy
-git pull
-python3 scripts/import_to_supabase.py
+sudo docker compose down
 ```
 
-It asks for the Supabase **secret** key (**Project Settings > API Keys >
-Secret keys**); paste it at the prompt, where it isn't shown or saved. It copies
-every bottle, score, note and label photo, and asks who's who when an old name
-isn't in the family table (for example "Josh" is "Joshua"). Running it again is
-safe. Use `--dry-run` to only see what it would copy. After that, the old
-machine has nothing left to run.
+Do this before any `git pull` there (the Docker files are gone from `main`).
+After that, nothing needs to run at home. `data/` holds the old test list if you
+want to look at it; otherwise delete the folder.
 
 ## Changing things later
 
@@ -120,7 +115,7 @@ machine has nothing left to run.
 | `web/` | The app: plain HTML, CSS and JavaScript, no build step. `web/config.js` says which Supabase project. |
 | `supabase/migrations/` | Tables (`family`, `bottles`, `ratings`), security rules, photo bucket, keep-alive |
 | `supabase/functions/claude/` | Label reading and price lookup |
-| `scripts/import_to_supabase.py` | One-time copy from the old home server |
+| `scripts/supabase_config.py` | Reads `web/config.js` for the workflows |
 | `.github/workflows/` | Tests, Supabase deploy, daily keep-alive |
 
 ## Tests
@@ -135,5 +130,5 @@ printf 'ANTHROPIC_API_KEY=test-key\nANTHROPIC_BASE_URL=http://host.docker.intern
 npx supabase start
 eval "$(npx supabase status -o env)"
 SUPABASE_URL=$API_URL SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY SUPABASE_SECRET_KEY=$SECRET_KEY \
-  sh -c 'python3 -m unittest tests/test_import.py && node --test tests/e2e.test.mjs'
+  node --test tests/e2e.test.mjs
 ```
