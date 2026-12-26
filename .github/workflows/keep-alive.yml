@@ -18,7 +18,7 @@ jobs:
       - name: Ping the database
         run: |
           if ! url=$(python3 scripts/supabase_config.py url) || ! key=$(python3 scripts/supabase_config.py key); then
-            echo "::notice::web/config.js isn't filled in yet. Skipping."; exit 0
+            echo "::notice::web/wine/config.js isn't filled in yet. Skipping."; exit 0
           fi
           # keep_alive() stores one timestamp; it can't read or change the list.
           curl -fsS -X POST "$url/rest/v1/rpc/keep_alive" \

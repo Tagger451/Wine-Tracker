@@ -9,7 +9,7 @@ name: Deploy Supabase
 on:
   push:
     branches: [main]
-    paths: ["supabase/**", "web/config.js"]
+    paths: ["supabase/**", "web/wine/config.js"]
   workflow_dispatch:
 
 concurrency: deploy-supabase
@@ -32,7 +32,7 @@ jobs:
           if python3 scripts/supabase_config.py ref && [ -n "$SUPABASE_ACCESS_TOKEN" ] && [ -n "$SUPABASE_DB_PASSWORD" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::Not set up yet: fill in web/config.js and add the SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD secrets (see README.md). Skipping."
+            echo "::notice::Not set up yet: fill in web/wine/config.js and add the SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD secrets (see README.md). Skipping."
           fi
       - name: Link the project
         if: steps.setup.outputs.ready == 'true'
