@@ -140,7 +140,8 @@ before(async () => {
   await rest("DELETE", "/rest/v1/bottles?id=neq.x");
   await rest("DELETE", "/rest/v1/family?email=neq.x");
   const fam = await rest("POST", "/rest/v1/family", [
-    { email: "josh@example.com", name: "Joshua" },
+    // pasted with a space, capitals and a line break: the database cleans it up
+    { email: " Josh@Example.com\n", name: "Joshua\n" },
     { email: "mom@example.com", name: "Mom" },
   ]);
   assert.equal(fam.status, 201, JSON.stringify(fam.body));
