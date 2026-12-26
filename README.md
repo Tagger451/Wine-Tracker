@@ -93,18 +93,38 @@ Hostinger copies what's inside `web/` into `public_html`, so `web/wine/` becomes
 it at another path, rename the `wine` folder (and update the places that name
 `web/wine/config.js`: `scripts/supabase_config.py`, the workflows and the test).
 
-### 3. Switch off the old home server
+### 3. Bring the old list over (once)
 
-The old list was only test entries, so nothing is copied over. On R2D2:
+If you ran the old Docker app at home, copy its bottles, scores, notes and label
+photos into the new list. On that machine:
+
+```sh
+cd ~/Wine-Tracker
+sudo docker compose stop      # so nothing changes mid-copy
+git fetch origin
+git worktree add --detach ~/wine-import origin/main
+python3 ~/wine-import/scripts/import_to_supabase.py --data ~/Wine-Tracker/data
+```
+
+Don't `git pull` in the old folder: the Docker files are gone from `main`, and the
+separate `~/wine-import` folder leaves the old app as it was.
+
+It asks for a Supabase **secret** key (**Project Settings > API Keys > Secret
+keys**); paste it at the prompt, where it isn't shown or saved. If an old name isn't
+in the `family` table it asks who that is (for example "Josh" is "Joshua"). Then it
+lists the bottles and asks before copying. It only adds, so running it again is safe.
+Add `--dry-run` to only look.
+
+Check the new list, then switch the old app off for good:
 
 ```sh
 cd ~/Wine-Tracker
 sudo docker compose down
+git worktree remove ~/wine-import
 ```
 
-Do this before any `git pull` there (the Docker files are gone from `main`).
-After that, nothing needs to run at home. `data/` holds the old test list if you
-want to look at it; otherwise delete the folder.
+`~/Wine-Tracker/data` still holds the old list and photos, so keep it as a backup
+for as long as you like.
 
 ## Changing things later
 
@@ -121,6 +141,7 @@ want to look at it; otherwise delete the folder.
 | `web/wine/` | The app, served at `/wine/`: plain HTML, CSS and JavaScript, no build step. `web/wine/config.js` says which Supabase project. |
 | `supabase/migrations/` | Tables (`family`, `bottles`, `ratings`), security rules, photo bucket, keep-alive |
 | `supabase/functions/claude/` | Label reading and price lookup |
+| `scripts/import_to_supabase.py` | One-time copy from the old home server |
 | `scripts/supabase_config.py` | Reads `web/wine/config.js` for the workflows |
 | `.github/workflows/` | Tests, Supabase deploy, daily keep-alive |
 
@@ -136,5 +157,5 @@ printf 'ANTHROPIC_API_KEY=test-key\nANTHROPIC_BASE_URL=http://host.docker.intern
 npx supabase start
 eval "$(npx supabase status -o env)"
 SUPABASE_URL=$API_URL SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY SUPABASE_SECRET_KEY=$SECRET_KEY \
-  node --test tests/e2e.test.mjs
+  sh -c 'python3 -m unittest tests/test_import.py && node --test tests/e2e.test.mjs'
 ```
