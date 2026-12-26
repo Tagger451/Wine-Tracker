@@ -39,7 +39,7 @@ jobs:
         run: npx --yes supabase@3.7.0 link --project-ref "$(python3 scripts/supabase_config.py ref)"
       - name: Apply database changes
         if: steps.setup.outputs.ready == 'true'
-        run: npx --yes supabase@3.7.0 db push --remote --password "$SUPABASE_DB_PASSWORD"
+        run: npx --yes supabase@3.7.0 db push --remote --include-all --password "$SUPABASE_DB_PASSWORD"
       - name: Deploy the Claude function
         if: steps.setup.outputs.ready == 'true'
         run: npx --yes supabase@3.7.0 functions deploy claude --no-verify-jwt --use-api
