@@ -109,7 +109,8 @@ const fakeClaude = http.createServer((req, res) => {
   });
 });
 
-// ------------------------------------------------------------ the app, served like Hostinger would
+// ------------------------------------------------------------ the app, served like Hostinger would:
+// web/ is the site's root folder, so the app is at /wine/
 let site;
 let siteUrl;
 function serveWeb() {
@@ -117,17 +118,18 @@ function serveWeb() {
   site = http.createServer((req, res) => {
     let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
     if (p.endsWith("/")) p += "index.html";
-    if (p === "/config.js") {
+    if (p === "/wine/config.js") {
       res.writeHead(200, { "Content-Type": "text/javascript" });
       return res.end(`window.WINE_CONFIG = { supabaseUrl: ${JSON.stringify(API)}, supabaseKey: ${JSON.stringify(PUB)} };`);
     }
     const file = path.join(dir, path.normalize(p));
     if (!file.startsWith(dir) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+    if (fs.statSync(file).isDirectory()) { res.writeHead(301, { Location: `${p}/` }); return res.end(); }
     const type = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" }[path.extname(file)] || "application/octet-stream";
     res.writeHead(200, { "Content-Type": type });
     fs.createReadStream(file).pipe(res);
   });
-  return new Promise((r) => site.listen(0, "127.0.0.1", () => { siteUrl = `http://127.0.0.1:${site.address().port}/`; r(); }));
+  return new Promise((r) => site.listen(0, "127.0.0.1", () => { siteUrl = `http://127.0.0.1:${site.address().port}/wine`; r(); }));
 }
 
 let browser;

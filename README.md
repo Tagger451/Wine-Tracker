@@ -6,8 +6,8 @@ again. The whole family shares one list, and everyone keeps their own scores
 
 There's no server at home any more:
 
-- **The app** is a few plain files (`web/`) served by Hostinger from a subdomain,
-  with free HTTPS. Hostinger pulls them from GitHub, so a merge to `main` updates
+- **The app** is a few plain files (`web/wine/`) served by Hostinger at
+  `https://yourdomain.com/wine/`, with free HTTPS. Hostinger pulls them from GitHub, so a merge to `main` updates
   the site by itself.
 - **The data** lives in a free Supabase project: a Postgres database, a private
   bucket for label photos, and email sign-in.
@@ -48,7 +48,7 @@ each one goes straight into the place named.
 
 1. Create a free project at [supabase.com](https://supabase.com). Keep the
    database password you choose in your password manager.
-2. Put the project's address and public key in `web/config.js` (edit it on
+2. Put the project's address and public key in `web/wine/config.js` (edit it on
    GitHub with the pencil icon): **Project Settings > API Keys** has the
    publishable key (`sb_publishable_...`), and **Project Settings > Data API**
    (or the **Connect** button) has the Project URL. Both are meant to be public.
@@ -75,17 +75,23 @@ each one goes straight into the place named.
    - **Authentication > Emails > Templates**: in both **Magic Link** and
      **Confirm signup**, paste `supabase/templates/sign-in-code.html` so the
      email shows a code (a family member's first sign-in uses Confirm signup).
-   - **Authentication > URL Configuration**: set Site URL to the app's address.
+   - **Authentication > URL Configuration**: set Site URL to the app's
+     address, `https://yourdomain.com/wine/`, and add the same address under
+     Redirect URLs.
    - **Table Editor > family > Insert row** for each person: their email in
      lower case, and the name the app shows.
 
 ### 2. Hostinger
 
-1. **Domains > Subdomains**: create one, like `wine.yourdomain.com`, and turn
-   on its free SSL (**Security > SSL**).
+1. Turn on the domain's free SSL (**Security > SSL**).
 2. **Websites > Manage > Advanced > Git**: Connect with GitHub, pick this
-   repository, branch `main`, source directory `web`, and as root directory the
-   subdomain's folder. Deploy, and leave auto-deployment on.
+   repository, branch `main`, source directory `web`, root directory `public_html`.
+   Deploy, and leave auto-deployment on.
+
+Hostinger copies what's inside `web/` into `public_html`, so `web/wine/` becomes
+`public_html/wine/` and the app opens at `https://yourdomain.com/wine/`. To serve
+it at another path, rename the `wine` folder (and update the places that name
+`web/wine/config.js`: `scripts/supabase_config.py`, the workflows and the test).
 
 ### 3. Switch off the old home server
 
@@ -103,7 +109,7 @@ want to look at it; otherwise delete the folder.
 ## Changing things later
 
 - **Add a family member**: a row in the `family` table.
-- **The app**: edit `web/`; merging to `main` updates the site.
+- **The app**: edit `web/wine/`; merging to `main` updates the site.
 - **The database**: add a file to `supabase/migrations/`; the Deploy Supabase
   workflow applies it.
 - **Models**: the `LABEL_MODEL` / `PRICE_MODEL` function secrets.
@@ -112,10 +118,10 @@ want to look at it; otherwise delete the folder.
 
 | Path | What |
 | --- | --- |
-| `web/` | The app: plain HTML, CSS and JavaScript, no build step. `web/config.js` says which Supabase project. |
+| `web/wine/` | The app, served at `/wine/`: plain HTML, CSS and JavaScript, no build step. `web/wine/config.js` says which Supabase project. |
 | `supabase/migrations/` | Tables (`family`, `bottles`, `ratings`), security rules, photo bucket, keep-alive |
 | `supabase/functions/claude/` | Label reading and price lookup |
-| `scripts/supabase_config.py` | Reads `web/config.js` for the workflows |
+| `scripts/supabase_config.py` | Reads `web/wine/config.js` for the workflows |
 | `.github/workflows/` | Tests, Supabase deploy, daily keep-alive |
 
 ## Tests
